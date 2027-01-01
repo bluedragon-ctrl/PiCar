@@ -16,43 +16,46 @@ Read `README.md` first for running, testing and deploying.
   `~/.ssh/config`). The user's computer runs Windows, so give PowerShell commands.
 - The app is installed on the Pi as the `picar` systemd service, on port 8000.
   Deploy by merging to `main`, then `ssh -t picar '~/PiCar/deploy/install.sh'`.
-- While the Pi runs on USB-C power, keep the Robot HAT switched off unless its
-  manual allows both supplies at once.
+- The Pi runs on USB-C power. SunFounder's V4 FAQ allows the HAT battery at the
+  same time (anti-backflow diode), and the speaker test ran that way without power
+  warnings. Otherwise keep the HAT switched off.
 
 ## Hardware status
 
 | Part | Status |
 | --- | --- |
-| USB microphone | Detected as ALSA card `Device`; recording not confirmed |
-| Speaker | No output listed yet, only HDMI; needs the setup below |
-| Robot HAT | Version and mounting not confirmed |
+| USB microphone | Works: ALSA card `Device`, clear recording |
+| Speaker | Works: on the HAT, ALSA card `sndrpihifiberry`, volume 100% |
+| Robot HAT | V4, mounted; `robot_hat doctor` passes all checks |
 | Motors, servos, sensors, camera | Not installed |
 
-OS version and exact kit (PiCar-X assumed) are not confirmed either.
+Kit: PiCar-X. The Pi is a 4 GB model with 64-bit Debian 13 (trixie).
 
 ## Audio
 
-Test the microphone on the Pi. Use the card name, since numbers can change:
+SunFounder's `robot-hat` library 2.5.8 is installed (branch `2.5.x`), and its
+installer has already set up the sound card. Do not rerun it without asking: it
+changes system settings and deletes the `robot-hat` and `sunfounder-voice-assistant`
+folders in the home directory. Run it with the normal umask (022), or the library
+is unreadable without `sudo`.
+
+Record on the Pi. Use the card name, since numbers can change:
 
 ```bash
 arecord -D plughw:CARD=Device,DEV=0 -f S16_LE -r 44100 -c 1 -d 5 ~/test.wav
 ```
 
-The Robot HAT speaker needs SunFounder's library, branch `2.5.x`. Its installer
-changes system settings and deletes any existing `robot-hat` and
-`sunfounder-voice-assistant` folders in the home directory it uses:
+Play through PipeWire. `aplay` can fail with "Device or resource busy", because
+PipeWire may hold the card. Warn the user before any sound, and always switch the
+amplifier off afterwards: the speaker can heat up while on but silent.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sunfounder/robot-hat/2.5.x/install.sh -o ~/robot-hat-install.sh
-sudo bash ~/robot-hat-install.sh
+robot_hat speaker enable
+pw-play /usr/share/sounds/alsa/Front_Center.wav
+robot_hat speaker disable
 ```
-
-Restart, then run `sudo robot_hat speaker setup` (sets the volume to 100% and can
-play a loud sound), `robot_hat speaker test` and `robot_hat doctor`. Finish with
-`robot_hat speaker disable`: the speaker can heat up while on but silent.
 
 ## Next steps
 
-1. Test the microphone and speaker.
-2. Emergency stop, speed limit and safe shutdown on the page; tests on GitHub.
-3. Car class for the real hardware (see "When the hardware arrives" in the README).
+1. Emergency stop, speed limit and safe shutdown on the page; tests on GitHub.
+2. Car class for the real hardware (see "When the hardware arrives" in the README).
