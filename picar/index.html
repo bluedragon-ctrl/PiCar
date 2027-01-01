@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiCar</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px system-ui, sans-serif; max-width: 22rem; margin: 2rem auto; padding: 0 1rem; text-align: center; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: 1.5rem 0; }
+  .pad button { height: 5rem; font-size: 1.5rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad button.on { background: #2563eb; color: #fff; }
+  [data-key=ArrowUp] { grid-area: 1 / 2; }
+  [data-key=ArrowLeft] { grid-area: 2 / 1; }
+  [data-key=ArrowDown] { grid-area: 2 / 2; }
+  [data-key=ArrowRight] { grid-area: 2 / 3; }
+  input { width: 100%; }
+</style>
+</head>
+<body>
+<h1>PiCar</h1>
+<p id="status" role="status">Connecting…</p>
+<div class="pad">
+  <button data-key="ArrowUp" aria-label="Forward">▲</button>
+  <button data-key="ArrowLeft" aria-label="Left">◀</button>
+  <button data-key="ArrowDown" aria-label="Backward">▼</button>
+  <button data-key="ArrowRight" aria-label="Right">▶</button>
+</div>
+<label>Speed <output id="shown">30</output> %
+  <input id="speed" type="range" min="10" max="100" step="5" value="30">
+</label>
+<p>Hold the buttons or the arrow keys.</p>
+<script>
+const held = new Set();
+const buttons = Object.fromEntries([...document.querySelectorAll("[data-key]")].map(b => [b.dataset.key, b]));
+const speed = document.getElementById("speed");
+const statusLine = document.getElementById("status");
+
+function set(key, on) {
+  on ? held.add(key) : held.delete(key);
+  buttons[key].classList.toggle("on", on);
+}
+for (const [key, button] of Object.entries(buttons)) {
+  button.addEventListener("pointerdown", e => { button.setPointerCapture(e.pointerId); set(key, true); });
+  for (const end of ["pointerup", "pointercancel", "lostpointercapture"])
+    button.addEventListener(end, () => set(key, false));
+  button.addEventListener("contextmenu", e => e.preventDefault());
+}
+addEventListener("keydown", e => { if (buttons[e.key]) { e.preventDefault(); set(e.key, true); } });
+addEventListener("keyup", e => { if (buttons[e.key]) set(e.key, false); });
+const releaseAll = () => Object.keys(buttons).forEach(k => set(k, false));
+addEventListener("blur", releaseAll);
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); });
+speed.addEventListener("input", () => { document.getElementById("shown").value = speed.value; });
+
+const axis = (plus, minus) => held.has(plus) - held.has(minus);
+const post = body => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+// One request at a time, so that an old drive command cannot overtake a stop.
+let moving = false;
+async function loop() {
+  let request = ["/api/status", {}];
+  const driving = held.size > 0;
+  if (driving) request = ["/api/drive", post({ speed: axis("ArrowUp", "ArrowDown") * speed.value, angle: axis("ArrowRight", "ArrowLeft") * 30 })];
+  else if (moving) request = ["/api/stop", post({})];
+  if (driving) moving = true;
+  try {
+    const response = await fetch(request[0], { ...request[1], signal: AbortSignal.timeout(800) });
+    if (!response.ok) throw new Error(response.status);
+    const s = await response.json();
+    if (!driving) moving = false;
+    statusLine.textContent = `${s.car} car · speed ${s.speed} · steering ${s.angle}° · version ${s.commit}`;
+  } catch {
+    statusLine.textContent = "No connection";
+  }
+  setTimeout(loop, 150);
+}
+loop();
+</script>
+</body>
+</html>

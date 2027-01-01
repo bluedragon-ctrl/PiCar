@@ -1,0 +1,64 @@
+"""HTTP server: the control page and a small JSON API."""
+
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+PAGE = Path(__file__).with_name("index.html")
+MAX_BODY = 1024
+
+
+def make_server(controller, host, port):
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 5  # drop idle connections
+
+        def do_GET(self):
+            if self.path == "/":
+                self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif self.path == "/api/status":
+                self._send_status()
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_POST(self):
+            # Browsers cannot send this type cross-site without permission, so
+            # other web pages cannot drive the car.
+            if self.headers.get_content_type() != "application/json":
+                return self._send_json(415, {"error": "send application/json"})
+            if self.path == "/api/stop":
+                controller.stop()
+            elif self.path == "/api/drive":
+                try:
+                    length = int(self.headers.get("Content-Length", 0))
+                    if not 0 < length <= MAX_BODY:
+                        raise ValueError("missing or oversized body")
+                    command = json.loads(self.rfile.read(length))
+                    speed, angle = float(command["speed"]), float(command["angle"])
+                    controller.drive(speed, angle)
+                except (ValueError, KeyError, TypeError, OverflowError):
+                    message = "expected numeric speed and angle"
+                    return self._send_json(400, {"error": message})
+            else:
+                return self._send_json(404, {"error": "not found"})
+            self._send_status()
+
+        def _send_status(self):
+            commit = os.environ.get("PICAR_COMMIT", "dev")
+            self._send_json(200, {**controller.status(), "commit": commit})
+
+        def _send_json(self, code, data):
+            self._send(code, json.dumps(data).encode(), "application/json")
+
+        def _send(self, code, body, content_type):
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_request(self, code="-", size="-"):
+            pass  # drive commands arrive several times a second
+
+    return ThreadingHTTPServer((host, port), Handler)

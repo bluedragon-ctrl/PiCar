@@ -1,0 +1,30 @@
+import argparse
+import signal
+import sys
+
+from .car import Controller, SimulatedCar
+from .server import make_server
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="picar")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+
+    # systemd stops the service with SIGTERM: leave through `finally` below.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+    controller = Controller(SimulatedCar())
+    try:
+        server = make_server(controller, args.host, args.port)
+        print(f"PiCar ({controller.car.name}) on http://{args.host}:{args.port}")
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        controller.close()
+
+
+if __name__ == "__main__":
+    main()
