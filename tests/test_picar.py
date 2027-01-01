@@ -4,7 +4,9 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
+from picar import diagnostics
 from picar.car import Controller
 from picar.server import make_server
 
@@ -54,6 +56,28 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.car.calls, ["stop"])
 
 
+class DiagnosticsTest(unittest.TestCase):
+    def test_missing_reading_is_none_and_values_are_shared(self):
+        broken = mock.Mock(side_effect=FileNotFoundError)
+        with mock.patch.dict(
+            diagnostics.READINGS, {"a": broken, "b": lambda: 1}, clear=True
+        ):
+            readings = diagnostics.Diagnostics(max_age=60)
+            self.assertEqual(readings.read(), {"a": None, "b": 1})
+            readings.read()
+        broken.assert_called_once()
+
+    def test_power_flags(self):
+        for flags, active in (
+            ("0x0", set()),
+            ("0x1", {"undervoltage"}),
+            ("0x50000", {"undervoltage_since_boot", "slowed_since_boot"}),
+        ):
+            with mock.patch.object(diagnostics, "_vcgencmd", return_value=flags):
+                power = diagnostics._power()
+            self.assertEqual({name for name, on in power.items() if on}, active)
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.car = FakeCar()
@@ -80,6 +104,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request("/")[0], 200)
         code, body = self.request("/api/status")
         self.assertEqual((code, json.loads(body)["car"]), (200, "fake"))
+
+    def test_diagnostics(self):
+        code, body = self.request("/api/diagnostics")
+        values = json.loads(body)
+        self.assertEqual((code, set(values)), (200, set(diagnostics.READINGS)))
+        self.assertGreater(values["disk"]["total_gb"], 0)
+        self.assertEqual(self.car.calls, [])
 
     def test_drive_and_stop(self):
         code, body = self.request("/api/drive", b'{"speed": 40, "angle": 10}')

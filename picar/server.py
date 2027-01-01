@@ -5,11 +5,15 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .diagnostics import Diagnostics
+
 PAGE = Path(__file__).with_name("index.html")
 MAX_BODY = 1024
 
 
 def make_server(controller, host, port):
+    diagnostics = Diagnostics()
+
     class Handler(BaseHTTPRequestHandler):
         timeout = 5  # drop idle connections
 
@@ -18,6 +22,8 @@ def make_server(controller, host, port):
                 self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/api/status":
                 self._send_status()
+            elif self.path == "/api/diagnostics":
+                self._send_json(200, diagnostics.read())
             else:
                 self._send_json(404, {"error": "not found"})
 

@@ -64,6 +64,7 @@ open the port to the internet.
 | --- | --- |
 | `picar/car.py` | Simulated car, speed limits, and the automatic stop |
 | `picar/server.py`, `picar/index.html` | JSON API and control page |
+| `picar/diagnostics.py` | Temperature, memory, power and battery for the Diagnostics tab |
 | `deploy/install.sh` | Install and update on the Pi |
 
 The car stops by itself if no command arrives for one second, for example when
