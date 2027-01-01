@@ -2,6 +2,7 @@ import argparse
 import signal
 import sys
 
+from .camera import Camera
 from .car import Controller, SimulatedCar
 from .server import make_server
 
@@ -16,14 +17,16 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     controller = Controller(SimulatedCar())
+    camera = Camera()
     try:
-        server = make_server(controller, args.host, args.port)
+        server = make_server(controller, camera, args.host, args.port)
         print(f"PiCar ({controller.car.name}) on http://{args.host}:{args.port}")
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         controller.close()
+        camera.close()
 
 
 if __name__ == "__main__":

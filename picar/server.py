@@ -11,7 +11,7 @@ PAGE = Path(__file__).with_name("index.html")
 MAX_BODY = 1024
 
 
-def make_server(controller, host, port):
+def make_server(controller, camera, host, port):
     diagnostics = Diagnostics()
 
     class Handler(BaseHTTPRequestHandler):
@@ -24,6 +24,11 @@ def make_server(controller, host, port):
                 self._send_status()
             elif self.path == "/api/diagnostics":
                 self._send_json(200, diagnostics.read())
+            elif self.path == "/api/camera":
+                picture = camera.picture()
+                if picture is None:
+                    return self._send_json(503, {"error": "no camera picture"})
+                self._send(200, picture, "image/jpeg")
             else:
                 self._send_json(404, {"error": "not found"})
 

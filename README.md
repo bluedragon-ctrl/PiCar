@@ -4,7 +4,8 @@ Control application for the SunFounder PiCar-X on a Raspberry Pi. You drive from
 a web page on your phone or computer.
 
 **Current state:** preparation. The car is simulated: commands are only written
-to the log. The app needs just Python 3.9+, with no packages to install.
+to the log. The camera picture is real when the app runs on the Pi. The app needs
+just Python 3.9+, with no packages to install.
 
 ## Run it on any computer
 
@@ -55,8 +56,8 @@ Follow the log:
 ssh -t picar 'sudo journalctl -u picar -f'
 ```
 
-The page has no password, so anyone on your network can drive the car. Do not
-open the port to the internet.
+The page has no password, so anyone on your network can drive the car and watch
+the camera. Do not open the port to the internet.
 
 ## Layout
 
@@ -64,6 +65,7 @@ open the port to the internet.
 | --- | --- |
 | `picar/car.py` | Simulated car, speed limits, and the automatic stop |
 | `picar/server.py`, `picar/index.html` | JSON API and control page |
+| `picar/camera.py` | Camera pictures from `rpicam-vid`, which runs only while someone watches |
 | `picar/diagnostics.py` | Temperature, memory, power and battery for the Diagnostics tab |
 | `deploy/install.sh` | Install and update on the Pi |
 

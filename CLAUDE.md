@@ -27,7 +27,8 @@ Read `README.md` first for running, testing and deploying.
 | USB microphone | Works: ALSA card `Device`, clear recording |
 | Speaker | Works: on the HAT, ALSA card `sndrpihifiberry`, volume 100% |
 | Robot HAT | V4, mounted; `robot_hat doctor` passes all checks |
-| Motors, servos, sensors, camera | Not installed |
+| Camera | Works: OV5647, 640x480 at 15 pictures per second |
+| Motors, servos, sensors | Not installed |
 
 Kit: PiCar-X. The Pi is a 4 GB model with 64-bit Debian 13 (trixie).
 
@@ -54,6 +55,11 @@ robot_hat speaker enable
 pw-play /usr/share/sounds/alsa/Front_Center.wav
 robot_hat speaker disable
 ```
+
+## Camera
+
+Only one program can use the camera at a time. The app holds it while the Drive tab
+is open and for 5 seconds after, so close the page before running `rpicam-*` tools.
 
 ## Next steps
 
