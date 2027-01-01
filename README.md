@@ -3,8 +3,9 @@
 Control application for the SunFounder PiCar-X on a Raspberry Pi. You drive from
 a web page on your phone or computer.
 
-**Current state:** preparation. The car is simulated: commands are only written
-to the log. The camera picture is real when the app runs on the Pi. The app needs
+**Current state:** preparation. Driving is simulated: commands are only written
+to the log. The camera and its pan and tilt servos are real when the app runs on
+the Pi. The app needs
 just Python 3.9+, with no packages to install.
 
 ## Run it on any computer
@@ -66,18 +67,23 @@ the camera. Do not open the port to the internet.
 | `picar/car.py` | Simulated car, speed limits, and the automatic stop |
 | `picar/server.py`, `picar/index.html` | JSON API and control page |
 | `picar/camera.py` | Camera pictures from `rpicam-vid`, which runs only while someone watches |
+| `picar/mount.py` | Pan and tilt servos of the camera, with their limits |
+| `picar/hat.py` | I2C messages to the Robot HAT |
 | `picar/diagnostics.py` | Temperature, memory, power and battery for the Diagnostics tab |
 | `deploy/install.sh` | Install and update on the Pi |
 
 The car stops by itself if no command arrives for one second, for example when
-Wi-Fi drops.
+Wi-Fi drops. The camera servos hold their last position. They do not move when the
+app starts, only when someone uses the controls.
 
 ## When the hardware arrives
 
 1. Install SunFounder's [robot-hat](https://github.com/sunfounder/robot-hat) and
    [picar-x](https://github.com/sunfounder/picar-x) libraries on the Pi, and
    calibrate with their tools.
-2. Add a car class with the methods of `SimulatedCar`, built on `picarx.Picarx`,
+2. `Picarx()` resets the HAT and also centers the camera servos, which
+   `picar/mount.py` drives. Only one of them should control these servos.
+3. Add a car class with the methods of `SimulatedCar`, built on `picarx.Picarx`,
    and choose it in `picar/__main__.py`. Test first with the wheels off the ground.
 
 Known trap: `Picarx()` (v2.0) calls `os.getlogin()`, which fails in a systemd

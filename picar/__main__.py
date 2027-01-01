@@ -4,6 +4,7 @@ import sys
 
 from .camera import Camera
 from .car import Controller, SimulatedCar
+from .mount import CameraMount
 from .server import make_server
 
 
@@ -19,7 +20,7 @@ def main():
     controller = Controller(SimulatedCar())
     camera = Camera()
     try:
-        server = make_server(controller, camera, args.host, args.port)
+        server = make_server(controller, camera, CameraMount(), args.host, args.port)
         print(f"PiCar ({controller.car.name}) on http://{args.host}:{args.port}")
         server.serve_forever()
     except KeyboardInterrupt:
