@@ -1,4 +1,5 @@
 import json
+import sys
 import threading
 import time
 import unittest
@@ -7,6 +8,7 @@ import urllib.request
 from unittest import mock
 
 from picar import diagnostics
+from picar.camera import Camera
 from picar.car import Controller
 from picar.server import make_server
 
@@ -78,12 +80,62 @@ class DiagnosticsTest(unittest.TestCase):
             self.assertEqual({name for name, on in power.items() if on}, active)
 
 
+# Sends numbered fake pictures, like rpicam-vid does.
+FAKE_CAMERA = '''
+import sys, time
+for n in range(1000):
+    sys.stdout.buffer.write(b"\\xff\\xd8%d\\xff\\xd9" % n)
+    sys.stdout.flush()
+    time.sleep(0.02)
+'''
+
+
+class CameraTest(unittest.TestCase):
+    def camera(self, code, **options):
+        camera = Camera([sys.executable, "-c", code], **options)
+        self.addCleanup(self.wait_until_stopped, camera)
+        self.addCleanup(camera.close)
+        return camera
+
+    def wait_until_stopped(self, camera):
+        deadline = time.monotonic() + 5
+        while camera._process is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIsNone(camera._process)
+
+    def test_gives_new_whole_pictures(self):
+        camera = self.camera(FAKE_CAMERA)
+        first, second = camera.picture(), camera.picture()
+        self.assertNotEqual(first, second)
+        for picture in (first, second):
+            self.assertRegex(picture, rb"^\xff\xd8\d+\xff\xd9$")
+
+    def test_stops_when_nobody_watches_and_starts_again(self):
+        camera = self.camera(FAKE_CAMERA, idle=0.2)
+        self.assertIsNotNone(camera.picture())
+        self.wait_until_stopped(camera)
+        self.assertIsNotNone(camera.picture())
+
+    def test_no_picture_when_the_camera_fails(self):
+        self.assertIsNone(Camera(["no-such-program"]).picture())
+        self.assertIsNone(self.camera("").picture())
+        stuck = self.camera("import time; time.sleep(60)")
+        self.assertIsNone(stuck.picture(timeout=0.2))
+        self.wait_until_stopped(stuck)
+
+    def test_does_not_start_after_close(self):
+        camera = self.camera(FAKE_CAMERA)
+        camera.close()
+        self.assertIsNone(camera.picture())
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.car = FakeCar()
         controller = Controller(self.car, timeout=5)
         self.addCleanup(controller.close)
-        server = make_server(controller, "127.0.0.1", 0)
+        self.camera = mock.Mock()
+        server = make_server(controller, self.camera, "127.0.0.1", 0)
         self.url = f"http://127.0.0.1:{server.server_port}"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -111,6 +163,12 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, set(values)), (200, set(diagnostics.READINGS)))
         self.assertGreater(values["disk"]["total_gb"], 0)
         self.assertEqual(self.car.calls, [])
+
+    def test_camera(self):
+        self.camera.picture.return_value = b"jpeg"
+        self.assertEqual(self.request("/api/camera"), (200, b"jpeg"))
+        self.camera.picture.return_value = None
+        self.assertEqual(self.request("/api/camera")[0], 503)
 
     def test_drive_and_stop(self):
         code, body = self.request("/api/drive", b'{"speed": 40, "angle": 10}')

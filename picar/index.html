@@ -7,6 +7,11 @@
 <style>
   :root { color-scheme: light dark; }
   body { font: 16px system-ui, sans-serif; max-width: 22rem; margin: 2rem auto; padding: 0 1rem; text-align: center; }
+  .view { position: relative; aspect-ratio: 4 / 3; margin: 1rem 0; background: #8883; }
+  .view img { display: block; width: 100%; height: 100%; }
+  .view.old img { opacity: .25; }
+  .view p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-weight: bold; }
+  .view:not(.old) p { display: none; }
   .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: 1.5rem 0; }
   .pad button { height: 5rem; font-size: 1.5rem; touch-action: none; user-select: none; -webkit-user-select: none; }
   .pad button.on { background: #2563eb; color: #fff; }
@@ -33,6 +38,10 @@
   <button role="tab" id="tab-diagnostics" aria-controls="diagnostics" aria-selected="false">Diagnostics</button>
 </div>
 <div role="tabpanel" id="drive" aria-labelledby="tab-drive">
+<div class="view old" id="view">
+  <img id="picture" alt="Camera view" hidden>
+  <p id="view-note">Starting camera…</p>
+</div>
 <div class="pad">
   <button data-key="ArrowUp" aria-label="Forward">▲</button>
   <button data-key="ArrowLeft" aria-label="Left">◀</button>
@@ -95,6 +104,43 @@ async function loop() {
   setTimeout(loop, 150);
 }
 loop();
+
+// One picture at a time: a slow connection skips pictures instead of falling behind.
+const view = document.getElementById("view");
+const picture = document.getElementById("picture");
+const viewNote = document.getElementById("view-note");
+let watching = false, oldTimer;
+function markOld(text) {
+  clearTimeout(oldTimer);
+  viewNote.textContent = text;
+  view.classList.add("old");
+}
+async function watch() {
+  if (watching) return;
+  watching = true;
+  while (!panels.drive.hidden && !document.hidden) {
+    try {
+      const response = await fetch("/api/camera", { signal: AbortSignal.timeout(6000) });
+      if (!response.ok) throw new Error(response.status);
+      const url = URL.createObjectURL(await response.blob());
+      URL.revokeObjectURL(picture.src);
+      picture.src = url;
+      await picture.decode();
+      picture.hidden = false;
+      view.classList.remove("old");
+      clearTimeout(oldTimer);
+      // A frozen picture must not look live while driving.
+      oldTimer = setTimeout(markOld, 1000, "Picture is delayed");
+    } catch {
+      markOld("No camera picture");
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  }
+  markOld("Starting camera…");
+  watching = false;
+}
+document.addEventListener("visibilitychange", watch);
+watch();
 
 // Each row: reading, label, text, and whether it needs attention.
 const ROWS = [
@@ -162,6 +208,7 @@ for (const name of Object.keys(panels))
       document.getElementById(`tab-${other}`).setAttribute("aria-selected", other === name);
     }
     diagnose();
+    watch();
   });
 </script>
 </body>
