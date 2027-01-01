@@ -9,9 +9,10 @@ from .diagnostics import Diagnostics
 
 PAGE = Path(__file__).with_name("index.html")
 MAX_BODY = 1024
+BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError)
 
 
-def make_server(controller, camera, host, port):
+def make_server(controller, camera, mount, host, port):
     diagnostics = Diagnostics()
 
     class Handler(BaseHTTPRequestHandler):
@@ -41,22 +42,33 @@ def make_server(controller, camera, host, port):
                 controller.stop()
             elif self.path == "/api/drive":
                 try:
-                    length = int(self.headers.get("Content-Length", 0))
-                    if not 0 < length <= MAX_BODY:
-                        raise ValueError("missing or oversized body")
-                    command = json.loads(self.rfile.read(length))
-                    speed, angle = float(command["speed"]), float(command["angle"])
-                    controller.drive(speed, angle)
-                except (ValueError, KeyError, TypeError, OverflowError):
+                    controller.drive(*self._read_numbers("speed", "angle"))
+                except BAD_INPUT:
                     message = "expected numeric speed and angle"
                     return self._send_json(400, {"error": message})
+            elif self.path == "/api/look":
+                try:
+                    mount.look(*self._read_numbers("pan", "tilt"))
+                except BAD_INPUT:
+                    message = "expected numeric pan and tilt"
+                    return self._send_json(400, {"error": message})
+                except OSError:
+                    return self._send_json(503, {"error": "no answer from the HAT"})
             else:
                 return self._send_json(404, {"error": "not found"})
             self._send_status()
 
+        def _read_numbers(self, *names):
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= MAX_BODY:
+                raise ValueError("missing or oversized body")
+            command = json.loads(self.rfile.read(length))
+            return [float(command[name]) for name in names]
+
         def _send_status(self):
             commit = os.environ.get("PICAR_COMMIT", "dev")
-            self._send_json(200, {**controller.status(), "commit": commit})
+            status = {**controller.status(), **mount.status(), "commit": commit}
+            self._send_json(200, status)
 
         def _send_json(self, code, data):
             self._send(code, json.dumps(data).encode(), "application/json")

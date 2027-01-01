@@ -7,9 +7,10 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-from picar import diagnostics
+from picar import diagnostics, hat
 from picar.camera import Camera
 from picar.car import Controller
+from picar.mount import CameraMount
 from picar.server import make_server
 
 
@@ -58,7 +59,54 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.car.calls, ["stop"])
 
 
+class CameraMountTest(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        patch = mock.patch.object(hat, "exchange", side_effect=self.sent.append)
+        self.exchange = patch.start()
+        self.addCleanup(patch.stop)
+        self.mount = CameraMount()
+
+    def pulses(self):
+        return {reg: high << 8 | low for reg, high, low in self.sent}
+
+    def test_sends_nothing_before_the_first_look(self):
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.mount.status(), {"pan": None, "tilt": None})
+
+    def test_center(self):
+        self.mount.look(0, 0)
+        # 1.5 ms of 20 ms, and only the registers of P0, P1 and their timer
+        self.assertEqual(self.pulses(), {0x40: 351, 0x44: 4095, 0x20: 307, 0x21: 307})
+
+    def test_limits(self):
+        self.mount.look(500, -500)
+        self.assertEqual(self.mount.status(), {"pan": 90, "tilt": -35})
+        self.assertEqual(self.pulses()[0x20], 102)  # 0.5 ms
+        self.assertEqual(self.pulses()[0x21], 386)  # 1.89 ms
+
+    def test_rejects_nan(self):
+        with self.assertRaises(ValueError):
+            self.mount.look(0, float("nan"))
+        self.assertEqual(self.sent, [])
+
+    def test_sets_the_timer_again_after_an_error(self):
+        self.mount.look(0, 0)
+        self.exchange.side_effect = OSError
+        with self.assertRaises(OSError):
+            self.mount.look(10, 0)
+        self.assertEqual(self.mount.status(), {"pan": 0, "tilt": 0})
+        self.sent.clear()
+        self.exchange.side_effect = self.sent.append
+        self.mount.look(10, 0)
+        self.assertEqual(self.pulses()[0x44], 4095)
+
+
 class DiagnosticsTest(unittest.TestCase):
+    def test_battery(self):
+        with mock.patch.object(hat, "exchange", return_value=b"\x0c\x45"):
+            self.assertEqual(diagnostics._battery_volts(), 7.59)
+
     def test_missing_reading_is_none_and_values_are_shared(self):
         broken = mock.Mock(side_effect=FileNotFoundError)
         with mock.patch.dict(
@@ -135,7 +183,7 @@ class ServerTest(unittest.TestCase):
         controller = Controller(self.car, timeout=5)
         self.addCleanup(controller.close)
         self.camera = mock.Mock()
-        server = make_server(controller, self.camera, "127.0.0.1", 0)
+        server = make_server(controller, self.camera, CameraMount(), "127.0.0.1", 0)
         self.url = f"http://127.0.0.1:{server.server_port}"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -169,6 +217,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request("/api/camera"), (200, b"jpeg"))
         self.camera.picture.return_value = None
         self.assertEqual(self.request("/api/camera")[0], 503)
+
+    def test_look(self):
+        body = b'{"pan": 20, "tilt": -10}'
+        with mock.patch.object(hat, "exchange"):
+            code, answer = self.request("/api/look", body)
+            self.assertEqual((code, json.loads(answer)["pan"]), (200, 20))
+            self.assertEqual(self.request("/api/look", b'{"pan": 1}')[0], 400)
+            self.assertEqual(self.request("/api/look", body, "text/plain")[0], 415)
+        with mock.patch.object(hat, "exchange", side_effect=OSError):
+            self.assertEqual(self.request("/api/look", body)[0], 503)
+        self.assertEqual(self.car.calls, [])
 
     def test_drive_and_stop(self):
         code, body = self.request("/api/drive", b'{"speed": 40, "angle": 10}')

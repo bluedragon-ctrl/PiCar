@@ -28,7 +28,8 @@ Read `README.md` first for running, testing and deploying.
 | Speaker | Works: on the HAT, ALSA card `sndrpihifiberry`, volume 100% |
 | Robot HAT | V4, mounted; `robot_hat doctor` passes all checks |
 | Camera | Works: OV5647, 640x480 at 15 pictures per second |
-| Motors, servos, sensors | Not installed |
+| Camera servos | Work: pan on P0, tilt on P1, no calibration set, tested to 20° each way |
+| Motors, steering servo, sensors | Not installed |
 
 Kit: PiCar-X. The Pi is a 4 GB model with 64-bit Debian 13 (trixie).
 
@@ -60,6 +61,11 @@ robot_hat speaker disable
 
 Only one program can use the camera at a time. The app holds it while the Drive tab
 is open and for 5 seconds after, so close the page before running `rpicam-*` tools.
+
+## Camera servos
+
+`POST /api/look` on the Pi moves real servos, and so do the sliders and W A S D on
+the page: ask first. They need the HAT switched on. Tests use a fake `hat.exchange`.
 
 ## Next steps
 

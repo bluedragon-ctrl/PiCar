@@ -20,11 +20,11 @@ class SimulatedCar:
         print("[sim] stop")
 
 
-def _clamp(value, limit):
+def clamp(value, low, high):
     value = float(value)
     if not math.isfinite(value):
         raise ValueError("value must be a finite number")
-    return max(-limit, min(limit, value))
+    return max(low, min(high, value))
 
 
 class Controller:
@@ -46,8 +46,8 @@ class Controller:
         self._watchdog.start()
 
     def drive(self, speed, angle):
-        speed = _clamp(speed, MAX_SPEED)
-        angle = _clamp(angle, MAX_ANGLE)
+        speed = clamp(speed, -MAX_SPEED, MAX_SPEED)
+        angle = clamp(angle, -MAX_ANGLE, MAX_ANGLE)
         with self._lock:
             if self._closed.is_set():
                 return

@@ -10,9 +10,9 @@ import subprocess
 import threading
 import time
 
-HAT_ADDRESS = 0x14
+from . import hat
+
 HAT_BATTERY = 0x13  # ADC channel A4, behind a 1:3 voltage divider
-I2C_SLAVE = 0x0703  # ioctl that selects the device address
 
 
 def _read(path):
@@ -93,15 +93,7 @@ def _supply_volts():
 
 def _battery_volts():
     """Same exchange as `get_battery_voltage` in SunFounder's robot-hat."""
-    import fcntl  # not on Windows
-
-    bus = os.open("/dev/i2c-1", os.O_RDWR)
-    try:
-        fcntl.ioctl(bus, I2C_SLAVE, HAT_ADDRESS)
-        os.write(bus, bytes([HAT_BATTERY, 0, 0]))
-        value = os.read(bus, 1)[0] << 8 | os.read(bus, 1)[0]
-    finally:
-        os.close(bus)
+    value = int.from_bytes(hat.exchange([HAT_BATTERY, 0, 0], read=2), "big")
     if value > 4095:
         raise ValueError("not a 12-bit value")
     return round(value * 3.3 / 4095 * 3, 2)
@@ -126,7 +118,7 @@ READINGS = {
 def _try(reading):
     try:
         return reading()
-    except (OSError, ValueError, LookupError, ArithmeticError, ImportError,
+    except (OSError, ValueError, LookupError, ArithmeticError,
             subprocess.SubprocessError):
         return None
 

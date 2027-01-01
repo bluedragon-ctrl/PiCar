@@ -7,8 +7,13 @@
 <style>
   :root { color-scheme: light dark; }
   body { font: 16px system-ui, sans-serif; max-width: 22rem; margin: 2rem auto; padding: 0 1rem; text-align: center; }
-  .view { position: relative; aspect-ratio: 4 / 3; margin: 1rem 0; background: #8883; }
+  .look { display: grid; grid-template-columns: 1fr 2.5rem; gap: .25rem; margin: 1rem 0; }
+  .look input { margin: 0; touch-action: none; }
+  #tilt { writing-mode: vertical-lr; direction: rtl; width: 100%; height: 100%; min-height: 0; }
+  #center { height: 2.5rem; padding: 0; font-size: 1.25rem; }
+  .view { position: relative; aspect-ratio: 4 / 3; background: #8883; }
   .view img { display: block; width: 100%; height: 100%; }
+  .view img[hidden] { display: none; }
   .view.old img { opacity: .25; }
   .view p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-weight: bold; }
   .view:not(.old) p { display: none; }
@@ -38,10 +43,16 @@
   <button role="tab" id="tab-diagnostics" aria-controls="diagnostics" aria-selected="false">Diagnostics</button>
 </div>
 <div role="tabpanel" id="drive" aria-labelledby="tab-drive">
+<div class="look">
 <div class="view old" id="view">
   <img id="picture" alt="Camera view" hidden>
   <p id="view-note">Starting camera…</p>
 </div>
+<input id="tilt" type="range" min="-35" max="65" value="0" aria-label="Camera tilt" aria-orientation="vertical">
+<input id="pan" type="range" min="-90" max="90" value="0" aria-label="Camera pan">
+<button id="center" aria-label="Center the camera" title="Center the camera">⌖</button>
+</div>
+<p id="look-error" role="alert" hidden>The camera servos do not answer. Is the HAT switched on?</p>
 <div class="pad">
   <button data-key="ArrowUp" aria-label="Forward">▲</button>
   <button data-key="ArrowLeft" aria-label="Left">◀</button>
@@ -51,7 +62,7 @@
 <label>Speed <output id="shown">30</output> %
   <input id="speed" type="range" min="10" max="100" step="5" value="30">
 </label>
-<p>Hold the buttons or the arrow keys.</p>
+<p>Drive: hold the buttons or the arrow keys.<br>Camera: move the sliders or press W A S D.</p>
 </div>
 <div role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
 <table><tbody id="readings"></tbody></table>
@@ -84,6 +95,37 @@ speed.addEventListener("input", () => { document.getElementById("shown").value =
 const axis = (plus, minus) => held.has(plus) - held.has(minus);
 const post = body => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
+// Camera servos: one request at a time, always with the newest position.
+const pan = document.getElementById("pan");
+const tilt = document.getElementById("tilt");
+const lookError = document.getElementById("look-error");
+let looks = 0, looking = false;
+async function look() {
+  looks++;
+  if (looking) return;
+  looking = true;
+  for (let sent = 0; sent !== looks;) {
+    sent = looks;
+    try {
+      const response = await fetch("/api/look", { ...post({ pan: +pan.value, tilt: +tilt.value }), signal: AbortSignal.timeout(2000) });
+      lookError.hidden = response.ok;
+    } catch {
+      // The status line already says that there is no connection.
+    }
+  }
+  looking = false;
+}
+pan.addEventListener("input", look);
+tilt.addEventListener("input", look);
+document.getElementById("center").addEventListener("click", () => { pan.value = tilt.value = 0; look(); });
+const LOOK_KEYS = { KeyW: [tilt, 5], KeyS: [tilt, -5], KeyA: [pan, -5], KeyD: [pan, 5] };
+addEventListener("keydown", e => {
+  if (!LOOK_KEYS[e.code] || panels.drive.hidden || e.ctrlKey || e.altKey || e.metaKey) return;
+  const [slider, step] = LOOK_KEYS[e.code];
+  slider.value = +slider.value + step;
+  look();
+});
+
 // One request at a time, so that an old drive command cannot overtake a stop.
 let moving = false;
 async function loop() {
@@ -92,11 +134,14 @@ async function loop() {
   if (driving) request = ["/api/drive", post({ speed: axis("ArrowUp", "ArrowDown") * speed.value, angle: axis("ArrowRight", "ArrowLeft") * 30 })];
   else if (moving) request = ["/api/stop", post({})];
   if (driving) moving = true;
+  const looksBefore = looks;
   try {
     const response = await fetch(request[0], { ...request[1], signal: AbortSignal.timeout(800) });
     if (!response.ok) throw new Error(response.status);
     const s = await response.json();
     if (!driving) moving = false;
+    // Follow other open pages, unless this page moved the camera meanwhile.
+    if (s.pan !== null && !looking && looks === looksBefore) { pan.value = s.pan; tilt.value = s.tilt; }
     statusLine.textContent = `${s.car} car · speed ${s.speed} · steering ${s.angle}° · version ${s.commit}`;
   } catch {
     statusLine.textContent = "No connection";
