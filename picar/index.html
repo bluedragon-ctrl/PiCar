@@ -15,11 +15,24 @@
   [data-key=ArrowDown] { grid-area: 2 / 2; }
   [data-key=ArrowRight] { grid-area: 2 / 3; }
   input { width: 100%; }
+  [role=tablist] { display: flex; gap: .5rem; }
+  [role=tab] { flex: 1; padding: .6rem; font: inherit; }
+  [role=tab][aria-selected=true] { background: #2563eb; color: #fff; }
+  table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; text-align: left; }
+  th, td { padding: .5rem 0; border-bottom: 1px solid #8884; font-weight: normal; }
+  td { text-align: right; font-variant-numeric: tabular-nums; }
+  .warn td { color: light-dark(#b91c1c, #fca5a5); font-weight: bold; }
+  .warn td::before { content: "⚠ "; }
 </style>
 </head>
 <body>
 <h1>PiCar</h1>
 <p id="status" role="status">Connecting…</p>
+<div role="tablist">
+  <button role="tab" id="tab-drive" aria-controls="drive" aria-selected="true">Drive</button>
+  <button role="tab" id="tab-diagnostics" aria-controls="diagnostics" aria-selected="false">Diagnostics</button>
+</div>
+<div role="tabpanel" id="drive" aria-labelledby="tab-drive">
 <div class="pad">
   <button data-key="ArrowUp" aria-label="Forward">▲</button>
   <button data-key="ArrowLeft" aria-label="Left">◀</button>
@@ -30,8 +43,14 @@
   <input id="speed" type="range" min="10" max="100" step="5" value="30">
 </label>
 <p>Hold the buttons or the arrow keys.</p>
+</div>
+<div role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
+<table><tbody id="readings"></tbody></table>
+<p id="updated">Loading…</p>
+</div>
 <script>
 const held = new Set();
+const panels = { drive: document.getElementById("drive"), diagnostics: document.getElementById("diagnostics") };
 const buttons = Object.fromEntries([...document.querySelectorAll("[data-key]")].map(b => [b.dataset.key, b]));
 const speed = document.getElementById("speed");
 const statusLine = document.getElementById("status");
@@ -46,7 +65,7 @@ for (const [key, button] of Object.entries(buttons)) {
     button.addEventListener(end, () => set(key, false));
   button.addEventListener("contextmenu", e => e.preventDefault());
 }
-addEventListener("keydown", e => { if (buttons[e.key]) { e.preventDefault(); set(e.key, true); } });
+addEventListener("keydown", e => { if (buttons[e.key] && !panels.drive.hidden) { e.preventDefault(); set(e.key, true); } });
 addEventListener("keyup", e => { if (buttons[e.key]) set(e.key, false); });
 const releaseAll = () => Object.keys(buttons).forEach(k => set(k, false));
 addEventListener("blur", releaseAll);
@@ -76,6 +95,74 @@ async function loop() {
   setTimeout(loop, 150);
 }
 loop();
+
+// Each row: reading, label, text, and whether it needs attention.
+const ROWS = [
+  ["temperature_c", "CPU temperature", v => `${v} °C`, v => v >= 80],
+  ["cpu_percent", "CPU usage", v => `${v} %`, v => v >= 90],
+  ["cpu_mhz", "CPU clock", v => `${v} MHz`],
+  ["load", "Load (1 min)", v => v.toFixed(2)],
+  ["memory", "Memory used", v => `${v.used_mb} of ${v.total_mb} MB`, v => v.used_mb > .9 * v.total_mb],
+  ["disk", "Disk free", v => `${v.free_gb} of ${v.total_gb} GB`, v => v.free_gb < .1 * v.total_gb],
+  ["fan_rpm", "Fan", v => `${v} rpm`],
+  ["power", "Power", power, v => Object.values(v).some(Boolean)],
+  ["supply_volts", "Pi supply", v => `${v.toFixed(2)} V`],
+  // Below 7.15 V both battery lights on the HAT are off. Near 0 V it has no power.
+  ["battery_volts", "HAT battery", v => v < 1 ? "off" : `${v.toFixed(2)} V`, v => v >= 1 && v < 7.15],
+  ["wifi_dbm", "Wi-Fi signal", v => `${v} dBm`, v => v < -75],
+  ["uptime_s", "Running for", duration],
+];
+function power(p) {
+  if (p.undervoltage) return "voltage too low";
+  if (p.slowed) return "CPU slowed down";
+  if (p.undervoltage_since_boot) return "voltage was too low";
+  if (p.slowed_since_boot) return "CPU was slowed down";
+  return "OK";
+}
+function duration(s) {
+  const days = Math.floor(s / 86400), hours = Math.floor(s / 3600) % 24, minutes = Math.floor(s / 60) % 60;
+  return `${days ? days + " d " : ""}${days || hours ? hours + " h " : ""}${minutes} min`;
+}
+const cells = ROWS.map(([, label]) => {
+  const row = document.getElementById("readings").insertRow();
+  const head = document.createElement("th");
+  head.scope = "row";
+  head.textContent = label;
+  row.append(head);
+  return row.insertCell();
+});
+const updated = document.getElementById("updated");
+let timer;
+async function diagnose() {
+  clearTimeout(timer);
+  if (panels.diagnostics.hidden) return;
+  if (!document.hidden) {
+    try {
+      const response = await fetch("/api/diagnostics", { signal: AbortSignal.timeout(6000) });
+      if (!response.ok) throw new Error(response.status);
+      const d = await response.json();
+      ROWS.forEach(([key, , text, warn], i) => {
+        const value = d[key];
+        cells[i].textContent = value === null ? "not available" : text(value);
+        cells[i].parentNode.classList.toggle("warn", value !== null && Boolean(warn?.(value)));
+      });
+      updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    } catch {
+      updated.textContent = "No connection, readings are old";
+    }
+  }
+  clearTimeout(timer);
+  timer = setTimeout(diagnose, 2000);
+}
+for (const name of Object.keys(panels))
+  document.getElementById(`tab-${name}`).addEventListener("click", () => {
+    releaseAll();
+    for (const [other, panel] of Object.entries(panels)) {
+      panel.hidden = other !== name;
+      document.getElementById(`tab-${other}`).setAttribute("aria-selected", other === name);
+    }
+    diagnose();
+  });
 </script>
 </body>
 </html>
