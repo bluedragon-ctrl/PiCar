@@ -148,10 +148,29 @@ class SensorsTest(unittest.TestCase):
         with mock.patch.object(sensors, "_echo_seconds", side_effect=OSError) as ping:
             with mock.patch.object(hat, "exchange", return_value=b"\x00\x05"):
                 shared = sensors.Sensors(max_age=60)
-                expected = {"distance": None, "grayscale": [5, 5, 5]}
-                self.assertEqual(shared.read(), expected)
+                readings = shared.read()
+                self.assertIsNone(readings["distance"])
+                self.assertEqual(readings["grayscale"], [5, 5, 5])
                 shared.read()
         ping.assert_called_once()
+
+    def test_ground_history(self):
+        numbers = iter(range(1000))
+        with mock.patch.object(sensors, "_grayscale", side_effect=lambda: next(numbers)):
+            ground = sensors.GroundHistory(step=0.02, seconds=0.1, idle=0.3)
+            self.assertEqual(ground.read(), [0])
+            time.sleep(0.2)
+            rows = ground.read()
+            self.assertEqual(rows, list(range(rows[0], rows[0] - 5, -1)))
+            deadline = time.monotonic() + 5
+            while ground._thread is not None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertIsNone(ground._thread)
+            self.assertEqual(len(ground.read()), 1)  # starts again, without old rows
+
+    def test_ground_history_keeps_failed_readings_as_gaps(self):
+        with mock.patch.object(sensors, "_grayscale", side_effect=OSError):
+            self.assertEqual(sensors.GroundHistory().read(), [None])
 
 
 # Sends numbered fake pictures, like rpicam-vid does.
@@ -242,7 +261,8 @@ class ServerTest(unittest.TestCase):
         with mock.patch.object(sensors, "_echo_seconds", return_value=0.002):
             with mock.patch.object(hat, "exchange", return_value=b"\x00\x05"):
                 code, body = self.request("/api/sensors")
-        expected = {"distance": {"cm": 34.3}, "grayscale": [5, 5, 5]}
+        row = [5, 5, 5]
+        expected = {"distance": {"cm": 34.3}, "grayscale": row, "grayscale_history": [row]}
         self.assertEqual((code, json.loads(body)), (200, expected))
 
     def test_camera(self):

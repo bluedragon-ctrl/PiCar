@@ -72,7 +72,8 @@ the page: ask first. They need the HAT switched on. Tests use a fake `hat.exchan
 ## Sensors
 
 `GET /api/sensors` moves nothing. `distance` is null if the sensor does not answer,
-and `distance.cm` is null if nothing is in range. The ping uses the Linux GPIO device
+and `distance.cm` is null if nothing is in range. `grayscale_history` holds the last
+10 seconds in steps of 0.1 s, newest first, and is recorded only while a page asks. The ping uses the Linux GPIO device
 directly (`picar/sensors.py`), so it needs no library.
 
 ## Next steps
