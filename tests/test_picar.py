@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-from picar import diagnostics, hat
+from picar import diagnostics, hat, sensors
 from picar.camera import Camera
 from picar.car import Controller
 from picar.mount import CameraMount
@@ -128,6 +128,32 @@ class DiagnosticsTest(unittest.TestCase):
             self.assertEqual({name for name, on in power.items() if on}, active)
 
 
+class SensorsTest(unittest.TestCase):
+    def test_request_has_the_size_that_linux_expects(self):
+        self.assertEqual(sensors.REQUEST.size, 592)
+        self.assertEqual(sensors.EVENT.size, 48)
+
+    def test_distance(self):
+        for seconds, cm in ((0.002, 34.3), (0.038, None), (None, None)):
+            with mock.patch.object(sensors, "_echo_seconds", return_value=seconds):
+                self.assertEqual(sensors._distance(), {"cm": cm})
+
+    def test_grayscale_reads_a0_to_a2(self):
+        with mock.patch.object(hat, "exchange", return_value=b"\x01\x02") as exchange:
+            self.assertEqual(sensors._grayscale(), [258] * 3)
+        registers = [call.args[0][0] for call in exchange.call_args_list]
+        self.assertEqual(registers, [0x17, 0x16, 0x15])
+
+    def test_one_broken_sensor_does_not_hide_the_other(self):
+        with mock.patch.object(sensors, "_echo_seconds", side_effect=OSError) as ping:
+            with mock.patch.object(hat, "exchange", return_value=b"\x00\x05"):
+                shared = sensors.Sensors(max_age=60)
+                expected = {"distance": None, "grayscale": [5, 5, 5]}
+                self.assertEqual(shared.read(), expected)
+                shared.read()
+        ping.assert_called_once()
+
+
 # Sends numbered fake pictures, like rpicam-vid does.
 FAKE_CAMERA = '''
 import sys, time
@@ -211,6 +237,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, set(values)), (200, set(diagnostics.READINGS)))
         self.assertGreater(values["disk"]["total_gb"], 0)
         self.assertEqual(self.car.calls, [])
+
+    def test_sensors(self):
+        with mock.patch.object(sensors, "_echo_seconds", return_value=0.002):
+            with mock.patch.object(hat, "exchange", return_value=b"\x00\x05"):
+                code, body = self.request("/api/sensors")
+        expected = {"distance": {"cm": 34.3}, "grayscale": [5, 5, 5]}
+        self.assertEqual((code, json.loads(body)), (200, expected))
 
     def test_camera(self):
         self.camera.picture.return_value = b"jpeg"

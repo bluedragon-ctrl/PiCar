@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .diagnostics import Diagnostics
+from .sensors import Sensors
 
 PAGE = Path(__file__).with_name("index.html")
 MAX_BODY = 1024
@@ -14,6 +15,7 @@ BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError)
 
 def make_server(controller, camera, mount, host, port):
     diagnostics = Diagnostics()
+    sensors = Sensors()
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 5  # drop idle connections
@@ -25,6 +27,8 @@ def make_server(controller, camera, mount, host, port):
                 self._send_status()
             elif self.path == "/api/diagnostics":
                 self._send_json(200, diagnostics.read())
+            elif self.path == "/api/sensors":
+                self._send_json(200, sensors.read())
             elif self.path == "/api/camera":
                 picture = camera.picture()
                 if picture is None:

@@ -12,7 +12,7 @@ import time
 
 from . import hat
 
-HAT_BATTERY = 0x13  # ADC channel A4, behind a 1:3 voltage divider
+HAT_BATTERY = 4  # analog channel, behind a 1:3 voltage divider
 
 
 def _read(path):
@@ -93,10 +93,7 @@ def _supply_volts():
 
 def _battery_volts():
     """Same exchange as `get_battery_voltage` in SunFounder's robot-hat."""
-    value = int.from_bytes(hat.exchange([HAT_BATTERY, 0, 0], read=2), "big")
-    if value > 4095:
-        raise ValueError("not a 12-bit value")
-    return round(value * 3.3 / 4095 * 3, 2)
+    return round(hat.read_analog(HAT_BATTERY) * 3.3 / 4095 * 3, 2)
 
 
 READINGS = {
