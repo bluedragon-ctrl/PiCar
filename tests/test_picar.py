@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -13,6 +14,7 @@ from picar.car import Controller
 from picar.hatcar import HatCar
 from picar.mount import CameraMount
 from picar.server import make_server
+from picar.speech import Busy, Speech
 
 
 class FakeCar:
@@ -356,13 +358,85 @@ class CameraTest(unittest.TestCase):
         self.assertIsNone(camera.picture())
 
 
+class SpeechTest(unittest.TestCase):
+    def setUp(self):
+        self.speech = Speech()
+        self.addCleanup(self.speech.close)
+        self.amplifier = []
+        patch = mock.patch.object(self.speech, "_amplifier", self.amplifier.append)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_speaks_one_line_with_the_right_voice(self):
+        with mock.patch.object(self.speech, "_run") as run:
+            self.speech.say(" Dobrý\nden ", "cs")
+        (piper, line), player = run.call_args_list[0].args, run.call_args_list[1].args[0]
+        self.assertIn("cs_CZ", piper[2])
+        self.assertEqual(line, "Dobrý den\n")
+        self.assertEqual(player, ["pw-play", piper[-1]])
+        self.assertEqual(self.amplifier, [True, False])
+
+    def test_rejects_bad_input(self):
+        with mock.patch.object(self.speech, "_run") as run:
+            for text in ("", "  ", "a" * 301, None, 5):
+                with self.assertRaises(ValueError):
+                    self.speech.say(text, "en")
+            with self.assertRaises(KeyError):
+                self.speech.say("Hallo", "de")
+        run.assert_not_called()
+
+    def test_amplifier_goes_off_when_playing_fails(self):
+        with mock.patch.object(self.speech, "_run", side_effect=[None, OSError]):
+            with self.assertRaises(OSError):
+                self.speech.say("Hello", "en")
+        self.assertEqual(self.amplifier, [True, False])
+
+    def test_failed_and_slow_programs(self):
+        for code in ("import sys; sys.exit(1)", "import time; time.sleep(60)"):
+            with self.assertRaises(OSError):
+                self.speech._run([sys.executable, "-c", code], timeout=1)
+
+    def test_close_stops_the_sound_and_refuses_new_text(self):
+        sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
+        popen, started = subprocess.Popen, threading.Event()
+        errors = []
+
+        def fake(command, **options):
+            if command[0] == "pw-play":
+                started.set()
+                return popen(sleep, **options)
+            return popen([sys.executable, "-c", ""], **options)
+
+        def say():
+            try:
+                self.speech.say("Hello", "en")
+            except OSError as error:
+                errors.append(error)
+
+        with mock.patch.object(subprocess, "Popen", fake):
+            thread = threading.Thread(target=say)
+            thread.start()
+            self.assertTrue(started.wait(5))
+            with self.assertRaises(Busy):
+                self.speech.say("Hello", "en")
+            self.speech.close()
+            self.assertEqual(self.amplifier, [True, False])
+            thread.join(5)
+            with self.assertRaises(OSError):
+                self.speech.say("Hello", "en")
+        self.assertEqual(len(errors), 1)
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.car = FakeCar()
         controller = Controller(self.car, timeout=5)
         self.addCleanup(controller.close)
         self.camera = mock.Mock()
-        server = make_server(controller, self.camera, CameraMount(), "127.0.0.1", 0)
+        self.speech = mock.Mock()
+        server = make_server(
+            controller, self.camera, CameraMount(), self.speech, "127.0.0.1", 0
+        )
         self.url = f"http://127.0.0.1:{server.server_port}"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -414,6 +488,18 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.request("/api/look", body, "text/plain")[0], 415)
         with mock.patch.object(hat, "exchange", side_effect=OSError):
             self.assertEqual(self.request("/api/look", body)[0], 503)
+        self.assertEqual(self.car.calls, [])
+
+    def test_say(self):
+        body = '{"text": "Dobrý den", "language": "cs"}'.encode()
+        self.assertEqual(self.request("/api/say", body)[0], 200)
+        self.speech.say.assert_called_once_with("Dobrý den", "cs")
+        self.assertEqual(self.request("/api/say", body, "text/plain")[0], 415)
+        self.assertEqual(self.request("/api/say", b'{"text": "a"}')[0], 400)
+        with mock.patch("builtins.print"):
+            for error, code in ((ValueError, 400), (Busy, 409), (OSError, 503)):
+                self.speech.say.side_effect = error
+                self.assertEqual(self.request("/api/say", body)[0], code)
         self.assertEqual(self.car.calls, [])
 
     def test_drive_and_stop(self):

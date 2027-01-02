@@ -61,6 +61,12 @@ pw-play /usr/share/sounds/alsa/Front_Center.wav
 robot_hat speaker disable
 ```
 
+## Speech
+
+`POST /api/say` (`picar/speech.py`) makes sound: warn the user first. It needs the HAT
+switched on. Piper makes a WAV file in about 1 s, `pw-play` plays it, and the amplifier
+(GPIO20) is on only while playing. Both voices are installed in `~/.piper_models`.
+
 ## Camera
 
 Only one program can use the camera at a time. The app holds it while the Drive tab
