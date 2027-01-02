@@ -31,6 +31,8 @@
   table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; text-align: left; }
   th, td { padding: .5rem 0; border-bottom: 1px solid #8884; font-weight: normal; }
   td { text-align: right; font-variant-numeric: tabular-nums; }
+  #sensors { margin: 1rem 0; }
+  #sensors td { width: 22%; }
   .warn td { color: light-dark(#b91c1c, #fca5a5); font-weight: bold; }
   .warn td::before { content: "⚠ "; }
 </style>
@@ -53,6 +55,10 @@
 <button id="center" aria-label="Center the camera" title="Center the camera">⌖</button>
 </div>
 <p id="look-error" role="alert" hidden>The camera servos do not answer. Is the HAT switched on?</p>
+<table id="sensors">
+<tr><th scope="row">Distance ahead</th><td id="distance" colspan="3">…</td></tr>
+<tr><th scope="row">Ground <small>(left, middle, right)</small></th><td>…</td><td>…</td><td>…</td></tr>
+</table>
 <div class="pad">
   <button data-key="ArrowUp" aria-label="Forward">▲</button>
   <button data-key="ArrowLeft" aria-label="Left">◀</button>
@@ -187,6 +193,30 @@ async function watch() {
 document.addEventListener("visibilitychange", watch);
 watch();
 
+// Sensors: read only while the Drive tab is visible.
+const distance = document.getElementById("distance");
+const ground = [...document.querySelectorAll("#sensors tr:last-child td")];
+let sensing = false;
+async function sense() {
+  if (sensing) return;
+  sensing = true;
+  while (!panels.drive.hidden && !document.hidden) {
+    let s = { distance: null, grayscale: null };
+    try {
+      const response = await fetch("/api/sensors", { signal: AbortSignal.timeout(2000) });
+      if (response.ok) s = await response.json();
+    } catch {
+      // Old values must not look live, so they are cleared below.
+    }
+    distance.textContent = !s.distance ? "not available" : s.distance.cm === null ? "nothing in range" : `${s.distance.cm.toFixed(0)} cm`;
+    ground.forEach((cell, i) => { cell.textContent = s.grayscale ? s.grayscale[i] : "–"; });
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  sensing = false;
+}
+document.addEventListener("visibilitychange", sense);
+sense();
+
 // Each row: reading, label, text, and whether it needs attention.
 const ROWS = [
   ["temperature_c", "CPU temperature", v => `${v} °C`, v => v >= 80],
@@ -254,6 +284,7 @@ for (const name of Object.keys(panels))
     }
     diagnose();
     watch();
+    sense();
   });
 </script>
 </body>

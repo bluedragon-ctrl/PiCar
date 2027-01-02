@@ -28,3 +28,11 @@ def exchange(data, read=0):
             return bytes(os.read(bus, 1)[0] for _ in range(read))
         finally:
             os.close(bus)
+
+
+def read_analog(channel):
+    """Value of pin A0 to A4, 0 to 4095 for 0 to 3.3 V."""
+    value = int.from_bytes(exchange([0x17 - channel, 0, 0], read=2), "big")
+    if value > 4095:
+        raise ValueError("not a 12-bit value")
+    return value

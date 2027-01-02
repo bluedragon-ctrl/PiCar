@@ -29,7 +29,9 @@ Read `README.md` first for running, testing and deploying.
 | Robot HAT | V4, mounted; `robot_hat doctor` passes all checks |
 | Camera | Works: OV5647, 640x480 at 15 pictures per second |
 | Camera servos | Work: pan on P0, tilt on P1, no calibration set, tested to 20° each way |
-| Motors, steering servo, sensors | Not installed |
+| Ultrasonic sensor | Works: trigger on D2 (GPIO27), echo on D3 (GPIO22) |
+| Grayscale sensor | Gives steady values on A0 to A2; left/right order and black/white not checked |
+| Motors, steering servo | Not configured, do not use yet |
 
 Kit: PiCar-X. The Pi is a 4 GB model with 64-bit Debian 13 (trixie).
 
@@ -66,6 +68,12 @@ is open and for 5 seconds after, so close the page before running `rpicam-*` too
 
 `POST /api/look` on the Pi moves real servos, and so do the sliders and W A S D on
 the page: ask first. They need the HAT switched on. Tests use a fake `hat.exchange`.
+
+## Sensors
+
+`GET /api/sensors` moves nothing. `distance` is null if the sensor does not answer,
+and `distance.cm` is null if nothing is in range. The ping uses the Linux GPIO device
+directly (`picar/sensors.py`), so it needs no library.
 
 ## Next steps
 
