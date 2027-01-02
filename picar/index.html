@@ -33,6 +33,7 @@
   td { text-align: right; font-variant-numeric: tabular-nums; }
   #sensors { margin: 1rem 0; }
   #sensors td { width: 22%; }
+  #sensors tr:last-child td { height: 3rem; text-align: center; }
   .warn td { color: light-dark(#b91c1c, #fca5a5); font-weight: bold; }
   .warn td::before { content: "⚠ "; }
 </style>
@@ -196,6 +197,7 @@ watch();
 // Sensors: read only while the Drive tab is visible.
 const distance = document.getElementById("distance");
 const ground = [...document.querySelectorAll("#sensors tr:last-child td")];
+const WHITE = 2000; // reading that is shown as white, 0 is black
 let sensing = false;
 async function sense() {
   if (sensing) return;
@@ -209,7 +211,13 @@ async function sense() {
       // Old values must not look live, so they are cleared below.
     }
     distance.textContent = !s.distance ? "not available" : s.distance.cm === null ? "nothing in range" : `${s.distance.cm.toFixed(0)} cm`;
-    ground.forEach((cell, i) => { cell.textContent = s.grayscale ? s.grayscale[i] : "–"; });
+    ground.forEach((cell, i) => {
+      const value = s.grayscale?.[i];
+      const shade = Math.min(255, Math.round(value / WHITE * 255));
+      cell.textContent = value ?? "–";
+      cell.style.background = value === undefined ? "" : `rgb(${shade}, ${shade}, ${shade})`;
+      cell.style.color = value === undefined ? "" : shade > 127 ? "#000" : "#fff";
+    });
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   sensing = false;
