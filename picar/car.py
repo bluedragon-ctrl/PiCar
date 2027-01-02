@@ -16,8 +16,12 @@ class SimulatedCar:
     def drive(self, speed, angle):
         print(f"[sim] drive speed={speed:g} angle={angle:g}")
 
-    def stop(self):
-        print("[sim] stop")
+    def steer(self, angle):
+        print(f"[sim] steer angle={angle:g}")
+
+    def stop(self, angle=0):
+        """Stop the motors, then turn the steering to `angle`."""
+        print(f"[sim] stop angle={angle:g}")
 
 
 def clamp(value, low, high):
@@ -40,6 +44,7 @@ class Controller:
         self._lock = threading.Lock()
         self._speed = 0.0
         self._angle = 0.0
+        self._kept = 0.0  # steering angle to return to after each drive
         self._deadline = None  # None while the car is stopped
         self._unsure = False  # a command failed, so the car may do something else
         self._closed = threading.Event()
@@ -61,6 +66,17 @@ class Controller:
                 self._unsure = False
                 self._speed, self._angle = speed, angle
 
+    def steer(self, angle):
+        """Turn the steering and keep it there, also after the car stops."""
+        angle = clamp(angle, -MAX_ANGLE, MAX_ANGLE)
+        with self._lock:
+            if self._closed.is_set():
+                return
+            if self._deadline is None:  # else the next drive or stop turns it
+                self.car.steer(angle)
+                self._angle = angle
+            self._kept = angle
+
     def stop(self):
         with self._lock:
             self._stop()
@@ -68,18 +84,25 @@ class Controller:
     def _stop(self):
         self._deadline = time.monotonic()  # if this fails, the watchdog repeats it
         self._unsure = True
-        self.car.stop()
+        self.car.stop(self._kept)
         self._unsure = False
-        self._speed = self._angle = 0.0
+        self._speed = 0.0
+        self._angle = self._kept
         self._deadline = None
 
     def status(self):
         with self._lock:
-            return {"car": self.car.name, "speed": self._speed, "angle": self._angle}
+            return {
+                "car": self.car.name,
+                "speed": self._speed,
+                "angle": self._angle,
+                "kept_angle": self._kept,
+            }
 
     def close(self):
         with self._lock:
             self._closed.set()
+            self._kept = 0.0
             for _ in range(10):  # the watchdog has ended, so repeat it here
                 try:
                     return self._stop()

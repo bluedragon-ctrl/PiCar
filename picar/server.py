@@ -57,6 +57,13 @@ def make_server(controller, camera, mount, speech, host, port):
                     return self._send_json(400, {"error": message})
                 except OSError:
                     return self._send_json(503, NO_HAT)
+            elif self.path == "/api/steer":
+                try:
+                    controller.steer(*self._read_numbers("angle"))
+                except BAD_INPUT:
+                    return self._send_json(400, {"error": "expected numeric angle"})
+                except OSError:
+                    return self._send_json(503, NO_HAT)
             elif self.path == "/api/look":
                 try:
                     mount.look(*self._read_numbers("pan", "tilt"))

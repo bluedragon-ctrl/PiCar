@@ -34,7 +34,7 @@ After=network.target
 User=$(id -un)
 WorkingDirectory=$dir
 Environment=PYTHONUNBUFFERED=1 PICAR_COMMIT=$commit
-ExecStart=$python -m picar --host 0.0.0.0 --port $port
+ExecStart=$python -m picar --car real --host 0.0.0.0 --port $port
 Restart=on-failure
 RestartSec=2
 

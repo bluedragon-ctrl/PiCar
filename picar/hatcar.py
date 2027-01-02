@@ -22,7 +22,7 @@ def _power(channel, percent):
 
 
 class HatCar:
-    """Sets the motors to zero at the start, and moves nothing until `drive`.
+    """Sets the motors to zero at the start, and moves nothing until `drive` or `steer`.
 
     With `motors=False` only the steering works and the wheels never turn.
     """
@@ -42,9 +42,9 @@ class HatCar:
         """OSError if the HAT does not answer."""
         if self.motors:
             self._run(speed)
-        self._steer(angle)
+        self.steer(angle)
 
-    def stop(self):
+    def stop(self, angle=0):
         self._forward = None
         failed = None
         for channel, _, _ in MOTORS:  # the second one even if the first one fails
@@ -55,9 +55,9 @@ class HatCar:
         if failed:
             raise failed
         if self._steered:
-            self._steer(0)
+            self.steer(angle)
 
-    def _steer(self, angle):
+    def steer(self, angle):
         self._steered = True
         hat.set_servo_timer()  # every time: the HAT may have been off meanwhile
         hat.turn_servo(STEERING_CHANNEL, angle + STEERING_CENTER)

@@ -6,7 +6,14 @@
 <title>PiCar</title>
 <style>
   :root { color-scheme: light dark; }
-  body { font: 16px system-ui, sans-serif; max-width: 22rem; margin: 2rem auto; padding: 0 1rem; text-align: center; }
+  body { font: 16px system-ui, sans-serif; max-width: 41.25rem; margin: 2rem auto; padding: 0 1rem; text-align: center; }
+  [role=tablist], #diagnostics, #speech { max-width: 22rem; margin: 0 auto; }
+  /* Wide screens: camera and sensors left, controls right. Narrow: one column. */
+  @media (min-width: 40rem) {
+    body { max-width: 65.25rem; }
+    #drive:not([hidden]) { display: grid; grid-template-columns: minmax(0, 41.25rem) minmax(15rem, 1fr); gap: 2rem; align-items: start; }
+    .controls { position: sticky; top: 0; }
+  }
   .look { display: grid; grid-template-columns: 1fr 2.5rem; gap: .25rem; margin: 1rem 0; }
   .look input { margin: 0; touch-action: none; }
   #tilt { writing-mode: vertical-lr; direction: rtl; width: 100%; height: 100%; min-height: 0; }
@@ -24,6 +31,9 @@
   [data-key=ArrowLeft] { grid-area: 2 / 1; }
   [data-key=ArrowDown] { grid-area: 2 / 2; }
   [data-key=ArrowRight] { grid-area: 2 / 3; }
+  [data-turn="-10"] { grid-area: 1 / 1; }
+  [data-turn="10"] { grid-area: 1 / 3; }
+  #straight { grid-area: 3 / 2; }
   input { width: 100%; }
   [role=tablist] { display: flex; gap: .5rem; }
   [role=tab] { flex: 1; padding: .6rem; font: inherit; }
@@ -51,6 +61,7 @@
   <button role="tab" id="tab-speech" aria-controls="speech" aria-selected="false">Speech</button>
 </div>
 <div role="tabpanel" id="drive" aria-labelledby="tab-drive">
+<div>
 <div class="look">
 <div class="view old" id="view">
   <img id="picture" alt="Camera view" hidden>
@@ -66,16 +77,22 @@
 <tr id="ground"><th scope="row">Ground <small>(left, middle, right)</small></th><td>…</td><td>…</td><td>…</td></tr>
 <tr><th scope="row">Last 10 s <small>(newest on top)</small></th><td colspan="3"><canvas id="history" width="3" height="100" role="img" aria-label="Ground readings of the last 10 seconds"></canvas></td></tr>
 </table>
+</div>
+<div class="controls">
 <div class="pad">
   <button data-key="ArrowUp" aria-label="Forward">▲</button>
   <button data-key="ArrowLeft" aria-label="Left">◀</button>
   <button data-key="ArrowDown" aria-label="Backward">▼</button>
   <button data-key="ArrowRight" aria-label="Right">▶</button>
+  <button data-turn="-10" aria-label="Turn the wheels left and keep them" title="Turn the wheels left and keep them">↰</button>
+  <button data-turn="10" aria-label="Turn the wheels right and keep them" title="Turn the wheels right and keep them">↱</button>
+  <button id="straight" aria-label="Center the wheels" title="Center the wheels">⌖</button>
 </div>
 <label>Speed <output id="shown">30</output> %
   <input id="speed" type="range" min="10" max="100" step="5" value="30">
 </label>
-<p>Drive: hold the buttons or the arrow keys.<br>Camera: move the sliders or press W A S D.</p>
+<p>Drive: hold the buttons or the arrow keys.<br>Wheels: ↰ and ↱ turn them by 10° and keep them there, ⌖ centers them.<br>Camera: move the sliders or press W A S D.</p>
+</div>
 </div>
 <div role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
 <table><tbody id="readings"></tbody></table>
@@ -149,26 +166,43 @@ addEventListener("keydown", e => {
   look();
 });
 
+// Steering that stays: the wheels return to this angle after ◀ and ▶.
+let kept = 0, steers = 0, steersSent = 0;
+function keep(angle) {
+  kept = Math.max(-30, Math.min(30, angle));
+  steers++;
+}
+for (const button of document.querySelectorAll("[data-turn]"))
+  button.addEventListener("click", () => keep(kept + +button.dataset.turn));
+document.getElementById("straight").addEventListener("click", () => keep(0));
+
 // One request at a time, so that an old drive command cannot overtake a stop.
 let moving = false;
 async function loop() {
   let request = ["/api/status", {}];
   const driving = held.size > 0;
-  if (driving) request = ["/api/drive", post({ speed: axis("ArrowUp", "ArrowDown") * speed.value, angle: axis("ArrowRight", "ArrowLeft") * 30 })];
-  else if (moving) request = ["/api/stop", post({})];
-  if (driving) moving = true;
+  const steersBefore = steers;
+  if (moving && !driving) request = ["/api/stop", post({})];
+  else if (steers !== steersSent) {
+    request = ["/api/steer", post({ angle: kept })];
+    steersSent = steers; // not repeated after an error, so that the wheels never turn late
+  } else if (driving) {
+    request = ["/api/drive", post({ speed: axis("ArrowUp", "ArrowDown") * speed.value, angle: axis("ArrowRight", "ArrowLeft") * 30 || kept })];
+    moving = true;
+  }
   const looksBefore = looks;
   try {
     const response = await fetch(request[0], { ...request[1], signal: AbortSignal.timeout(800) });
-    if (response.status === 503) throw new Error("The motors do not answer. Is the HAT switched on?");
+    if (response.status === 503) throw new Error("The car does not answer. Is the HAT switched on?");
     if (!response.ok) throw new Error("No connection");
     const s = await response.json();
     if (!driving) moving = false;
+    if (steers === steersBefore && steers === steersSent) kept = s.kept_angle;
     // Follow other open pages, unless this page moved the camera meanwhile.
     if (s.pan !== null && !looking && looks === looksBefore) { pan.value = s.pan; tilt.value = s.tilt; }
     statusLine.textContent = `${s.car} car · speed ${s.speed} · steering ${s.angle}° · version ${s.commit}`;
   } catch (error) {
-    statusLine.textContent = error.message.startsWith("The motors") ? error.message : "No connection";
+    statusLine.textContent = error.message.startsWith("The car") ? error.message : "No connection";
   }
   setTimeout(loop, 150);
 }
