@@ -10,6 +10,7 @@ from .sensors import Sensors
 
 PAGE = Path(__file__).with_name("index.html")
 MAX_BODY = 1024
+NO_HAT = {"error": "no answer from the HAT"}
 BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError)
 
 
@@ -43,13 +44,18 @@ def make_server(controller, camera, mount, host, port):
             if self.headers.get_content_type() != "application/json":
                 return self._send_json(415, {"error": "send application/json"})
             if self.path == "/api/stop":
-                controller.stop()
+                try:
+                    controller.stop()
+                except OSError:
+                    return self._send_json(503, NO_HAT)
             elif self.path == "/api/drive":
                 try:
                     controller.drive(*self._read_numbers("speed", "angle"))
                 except BAD_INPUT:
                     message = "expected numeric speed and angle"
                     return self._send_json(400, {"error": message})
+                except OSError:
+                    return self._send_json(503, NO_HAT)
             elif self.path == "/api/look":
                 try:
                     mount.look(*self._read_numbers("pan", "tilt"))
@@ -57,7 +63,7 @@ def make_server(controller, camera, mount, host, port):
                     message = "expected numeric pan and tilt"
                     return self._send_json(400, {"error": message})
                 except OSError:
-                    return self._send_json(503, {"error": "no answer from the HAT"})
+                    return self._send_json(503, NO_HAT)
             else:
                 return self._send_json(404, {"error": "not found"})
             self._send_status()

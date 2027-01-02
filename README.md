@@ -3,10 +3,11 @@
 Control application for the SunFounder PiCar-X on a Raspberry Pi. You drive from
 a web page on your phone or computer.
 
-**Current state:** preparation. Driving is simulated: commands are only written
-to the log. The camera, its pan and tilt servos, and the distance and grayscale
-sensors are real when the app runs on the Pi. The app needs just Python 3.9+,
-with no packages to install.
+**Current state:** the steering servo and the motors are tested with the wheels off
+the ground, but the car has not driven yet. Driving is simulated by default: commands
+are only written to the log. The camera, its pan and tilt servos, and the distance
+and grayscale sensors are real when the app runs on the Pi. The app needs just
+Python 3.9+, with no packages to install.
 
 ## Run it on any computer
 
@@ -64,11 +65,13 @@ the camera. Do not open the port to the internet.
 
 | Path | Purpose |
 | --- | --- |
+| `picar/hatcar.py` | The real car: steering servo and motors |
 | `picar/car.py` | Simulated car, speed limits, and the automatic stop |
 | `picar/server.py`, `picar/index.html` | JSON API and control page |
 | `picar/camera.py` | Camera pictures from `rpicam-vid`, which runs only while someone watches |
 | `picar/mount.py` | Pan and tilt servos of the camera, with their limits |
 | `picar/sensors.py` | Ultrasonic distance and the three grayscale sensors |
+| `picar/gpio.py` | Pins of the Raspberry Pi |
 | `picar/hat.py` | I2C messages to the Robot HAT |
 | `picar/diagnostics.py` | Temperature, memory, power and battery for the Diagnostics tab |
 | `deploy/install.sh` | Install and update on the Pi |
@@ -77,15 +80,22 @@ The car stops by itself if no command arrives for one second, for example when
 Wi-Fi drops. The camera servos hold their last position. They do not move when the
 app starts, only when someone uses the controls.
 
-## When the hardware arrives
+## Steering and motors
 
-1. Install SunFounder's [robot-hat](https://github.com/sunfounder/robot-hat) and
-   [picar-x](https://github.com/sunfounder/picar-x) libraries on the Pi, and
-   calibrate with their tools.
-2. `Picarx()` resets the HAT and also centers the camera servos, which
-   `picar/mount.py` drives. Only one of them should control these servos.
-3. Add a car class with the methods of `SimulatedCar`, built on `picarx.Picarx`,
-   and choose it in `picar/__main__.py`. Test first with the wheels off the ground.
+`--car` chooses what the drive buttons control:
 
-Known trap: `Picarx()` (v2.0) calls `os.getlogin()`, which fails in a systemd
-service because there is no login terminal. The car class has to work around it.
+| Value | Steering | Motors |
+| --- | --- | --- |
+| `simulated` (default) | no | no |
+| `steering` | yes | always off |
+| `real` | yes | yes, **the car drives** |
+
+`deploy/install.sh` does not set it, so the installed app stays simulated.
+
+After changes, test with the wheels off the ground: `steering` first, then `real` at
+the lowest speed. Set `STEERING_CENTER` in `picar/hatcar.py` if the wheels do not
+point straight ahead, and the last value in `MOTORS` if a wheel turns the wrong way.
+
+The motors need the HAT battery. They keep their last speed if the whole Pi
+freezes, because the HAT drives them: then switch the HAT off. If only the app is
+killed, they stop when the service starts again, a few seconds later.

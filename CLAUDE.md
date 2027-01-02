@@ -31,7 +31,8 @@ Read `README.md` first for running, testing and deploying.
 | Camera servos | Work: pan on P0, tilt on P1, no calibration set, tested to 20° each way |
 | Ultrasonic sensor | Works: trigger on D2 (GPIO27), echo on D3 (GPIO22) |
 | Grayscale sensor | Gives steady values on A0 to A2; left/right order and black/white not checked |
-| Motors, steering servo | Not configured, do not use yet |
+| Steering servo | Works: on P2, no calibration needed, tested to 30° each way |
+| Motors | Work: left P13 + D4, right P12 + D5, both directions, tested only off the ground for 1 s at the lowest speed. Do not drive until the user allows it |
 
 Kit: PiCar-X. The Pi is a 4 GB model with 64-bit Debian 13 (trixie).
 
@@ -74,9 +75,10 @@ the page: ask first. They need the HAT switched on. Tests use a fake `hat.exchan
 `GET /api/sensors` moves nothing. `distance` is null if the sensor does not answer,
 and `distance.cm` is null if nothing is in range. `grayscale_history` holds the last
 10 seconds in steps of 0.1 s, newest first, and is recorded only while a page asks. The ping uses the Linux GPIO device
-directly (`picar/sensors.py`), so it needs no library.
+directly (`picar/gpio.py`), so it needs no library.
 
 ## Next steps
 
 1. Emergency stop, speed limit and safe shutdown on the page; tests on GitHub.
-2. Car class for the real hardware (see "When the hardware arrives" in the README).
+2. Once the user allows driving: set `--car real` in `deploy/install.sh` (see
+   "Steering and motors" in the README) and make the first drive on the ground.
