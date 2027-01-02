@@ -12,6 +12,7 @@ from picar import diagnostics, gpio, hat, sensors
 from picar.camera import Camera
 from picar.car import Controller
 from picar.hatcar import HatCar
+from picar.microphone import CHUNK, Microphone
 from picar.mount import CameraMount
 from picar.server import make_server
 from picar.speech import Busy, Speech
@@ -358,6 +359,88 @@ class CameraTest(unittest.TestCase):
         self.assertIsNone(camera.picture())
 
 
+FAKE_MICROPHONE = f"""
+import sys, time
+for number in range(1000):
+    sys.stdout.buffer.write(bytes([number % 256]) * {CHUNK})
+    sys.stdout.buffer.flush()
+    time.sleep(0.01)
+"""
+
+
+class MicrophoneTest(unittest.TestCase):
+    def microphone(self, code=FAKE_MICROPHONE, **options):
+        microphone = Microphone([sys.executable, "-c", code], **options)
+        self.addCleanup(microphone.close)
+        return microphone
+
+    def record(self, microphone, count):
+        """Listen to `count` pieces, then leave like a lost connection."""
+        pieces = []
+
+        def send(sound):
+            pieces.append(sound)
+            if len(pieces) == count:
+                raise BrokenPipeError
+
+        with self.assertRaises(BrokenPipeError):
+            microphone.listen(send)
+        return b"".join(pieces)
+
+    def test_gives_whole_sound_in_order_and_stops(self):
+        microphone = self.microphone()
+        for _ in range(2):  # it can start again
+            sound = self.record(microphone, 5)
+            self.assertFalse(microphone.on)
+            chunks = [sound[i:i + CHUNK] for i in range(0, len(sound), CHUNK)]
+            first = chunks[0][0]
+            expected = [bytes([first + i]) * CHUNK for i in range(len(chunks))]
+            self.assertEqual(chunks, expected)
+
+    def test_listeners_share_one_recording(self):
+        microphone = self.microphone()
+        popen = subprocess.Popen
+        with mock.patch.object(subprocess, "Popen", side_effect=popen) as start:
+            def send(sound):
+                if not inner:
+                    inner.append(self.record(microphone, 3))
+                    self.assertTrue(microphone.on)  # the other one still listens
+                    raise BrokenPipeError
+
+            inner = []
+            with self.assertRaises(BrokenPipeError):
+                microphone.listen(send)
+        self.assertEqual(start.call_count, 1)
+        self.assertFalse(microphone.on)
+
+    def test_slow_listener_skips_old_sound(self):
+        sizes = []
+
+        def send(sound):
+            sizes.append(len(sound))
+            if len(sizes) == 2:
+                raise BrokenPipeError
+            time.sleep(0.5)
+
+        with self.assertRaises(BrokenPipeError):
+            self.microphone().listen(send)
+        self.assertEqual(sizes[1], 8 * CHUNK)
+
+    def test_error_when_the_microphone_fails(self):
+        silent = self.microphone("import time; time.sleep(60)", timeout=0.2)
+        for broken in (Microphone(["no-such-program"]), self.microphone(""), silent):
+            with self.assertRaises(OSError):
+                broken.listen(self.fail)
+            self.assertFalse(broken.on)
+
+    def test_close_ends_listening_and_refuses_new(self):
+        microphone = self.microphone()
+        for _ in range(2):
+            with self.assertRaises(OSError):
+                microphone.listen(lambda sound: microphone.close())
+        self.assertFalse(microphone.on)
+
+
 class SpeechTest(unittest.TestCase):
     def setUp(self):
         self.speech = Speech()
@@ -434,8 +517,15 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(controller.close)
         self.camera = mock.Mock()
         self.speech = mock.Mock()
+        self.microphone = mock.Mock(on=False)
         server = make_server(
-            controller, self.camera, CameraMount(), self.speech, "127.0.0.1", 0
+            controller,
+            self.camera,
+            CameraMount(),
+            self.speech,
+            self.microphone,
+            "127.0.0.1",
+            0,
         )
         self.url = f"http://127.0.0.1:{server.server_port}"
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -501,6 +591,22 @@ class ServerTest(unittest.TestCase):
                 self.speech.say.side_effect = error
                 self.assertEqual(self.request("/api/say", body)[0], code)
         self.assertEqual(self.car.calls, [])
+
+    def test_listen(self):
+        def listen(send):
+            send(b"so")
+            send(b"und")
+            raise OSError
+
+        self.microphone.listen.side_effect = listen
+        self.assertEqual(self.request("/api/listen", b"{}"), (200, b"sound"))
+        self.microphone.listen.side_effect = OSError
+        with mock.patch("builtins.print"):
+            self.assertEqual(self.request("/api/listen", b"{}")[0], 503)
+        self.assertEqual(self.request("/api/listen", b"{}", "text/plain")[0], 415)
+        self.assertEqual(self.request("/api/listen")[0], 404)  # not with GET
+        self.microphone.on = True
+        self.assertTrue(json.loads(self.request("/api/status")[1])["microphone"])
 
     def test_drive_and_stop(self):
         code, body = self.request("/api/drive", b'{"speed": 40, "angle": 10}')

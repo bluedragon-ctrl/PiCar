@@ -72,6 +72,12 @@ switched on. Piper makes a WAV file in about 1 s, `pw-play` plays it, and the am
 Only one program can use the camera at a time. The app holds it while the Drive tab
 is open and for 5 seconds after, so close the page before running `rpicam-*` tools.
 
+## Microphone
+
+Only one program can record at a time. The app holds the microphone while a page has
+"Listen" on (`POST /api/listen`, 16 kHz raw sound), so switch it off before `arecord`.
+Recording in the room needs the user's agreement.
+
 ## Motors and servos
 
 The installed service runs with `--car real`: `POST /api/drive` and `/api/steer` on
@@ -85,6 +91,8 @@ the page: ask first. They need the HAT switched on. Tests use a fake `hat.exchan
 and `distance.cm` is null if nothing is in range. `grayscale_history` holds the last
 10 seconds in steps of 0.1 s, newest first, and is recorded only while a page asks. The ping uses the Linux GPIO device
 directly (`picar/gpio.py`), so it needs no library.
+
+The distance beep is made by the page (`WARNINGS` in `index.html`), not by the car.
 
 ## Next steps
 

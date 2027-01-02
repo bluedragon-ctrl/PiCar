@@ -35,6 +35,9 @@
   [data-turn="10"] { grid-area: 1 / 3; }
   #straight { grid-area: 3 / 2; }
   input { width: 100%; }
+  input[type=checkbox] { width: 1.25rem; height: 1.25rem; vertical-align: middle; }
+  .switch { display: block; padding: .5rem 0; }
+  #mic-on { font-weight: bold; }
   [role=tablist] { display: flex; gap: .5rem; }
   [role=tab] { flex: 1; padding: .6rem; font: inherit; }
   [role=tab][aria-selected=true] { background: #2563eb; color: #fff; }
@@ -55,6 +58,7 @@
 <body>
 <h1>PiCar</h1>
 <p id="status" role="status">Connecting…</p>
+<p id="mic-on" role="status" hidden>● Microphone on</p>
 <div role="tablist">
   <button role="tab" id="tab-drive" aria-controls="drive" aria-selected="true">Drive</button>
   <button role="tab" id="tab-diagnostics" aria-controls="diagnostics" aria-selected="false">Diagnostics</button>
@@ -91,6 +95,10 @@
 <label>Speed <output id="shown">30</output> %
   <input id="speed" type="range" min="10" max="100" step="5" value="30">
 </label>
+<label class="switch"><input id="beep" type="checkbox" checked> Distance beep</label>
+<p id="beep-note" hidden>Tap the page once to allow the sound.</p>
+<label class="switch"><input id="listen" type="checkbox" autocomplete="off"> Listen to the microphone</label>
+<p id="listen-note" role="status"></p>
 <p>Drive: hold the buttons or the arrow keys.<br>Wheels: ↰ and ↱ turn them by 10° and keep them there, ⌖ centers them.<br>Camera: move the sliders or press W A S D.</p>
 </div>
 </div>
@@ -200,6 +208,7 @@ async function loop() {
     if (steers === steersBefore && steers === steersSent) kept = s.kept_angle;
     // Follow other open pages, unless this page moved the camera meanwhile.
     if (s.pan !== null && !looking && looks === looksBefore) { pan.value = s.pan; tilt.value = s.tilt; }
+    document.getElementById("mic-on").hidden = !s.microphone;
     statusLine.textContent = `${s.car} car · speed ${s.speed} · steering ${s.angle}° · version ${s.commit}`;
   } catch (error) {
     statusLine.textContent = error.message.startsWith("The car") ? error.message : "No connection";
@@ -245,6 +254,104 @@ async function watch() {
 document.addEventListener("visibilitychange", watch);
 watch();
 
+// Distance warning, like a parking sensor: only while driving forward, because the
+// sensor looks ahead. Distances in cm, lengths of a beep with its pause in seconds.
+const WARNINGS = [{ below: 10, period: 0 }, { below: 18, period: .2 }, { below: 25, period: .5 }];
+const beep = document.getElementById("beep");
+const beepNote = document.getElementById("beep-note");
+let warning = null, missed = 0; // the current row of WARNINGS
+function warnAt(cm) {
+  const next = WARNINGS.find(w => cm !== null && cm <= w.below) ?? null;
+  // A single missed echo must not interrupt the warning.
+  if (cm === null && warning && !missed++) return;
+  missed = 0;
+  warning = next;
+}
+try { beep.checked = localStorage.getItem("beep") !== "off"; } catch { /* no storage: stays on */ }
+beep.addEventListener("change", () => {
+  try { localStorage.setItem("beep", beep.checked ? "on" : "off"); } catch { /* not remembered */ }
+});
+const beepSound = new AudioContext();
+const volume = new GainNode(beepSound, { gain: 0 });
+const tone = new OscillatorNode(beepSound, { type: "square", frequency: 1000 });
+tone.connect(volume).connect(beepSound.destination);
+tone.start();
+// Browsers allow sound only after a tap or a key.
+for (const gesture of ["pointerup", "click", "keydown"])
+  addEventListener(gesture, () => { if (beepSound.state !== "running") beepSound.resume().catch(() => {}); });
+let beepStart = null, sounding = false;
+setInterval(() => {
+  const active = beep.checked && warning && !panels.drive.hidden && axis("ArrowUp", "ArrowDown") > 0;
+  if (!active) beepStart = null;
+  else beepStart ??= performance.now();
+  const on = Boolean(active) && (!warning.period || (performance.now() - beepStart) / 1000 % warning.period < warning.period / 2);
+  if (on !== sounding) volume.gain.setTargetAtTime(on ? .15 : 0, beepSound.currentTime, .005);
+  sounding = on;
+  beepNote.hidden = !beep.checked || beepSound.state === "running";
+}, 25);
+
+// Microphone: raw sound, played in pieces right after each other. (The usual way,
+// AudioWorklet, needs HTTPS.)
+const RATE = 16000;
+const listen = document.getElementById("listen");
+const listenNote = document.getElementById("listen-note");
+let listening = null;
+function stopListening(note = "") {
+  listening?.abort();
+  listening = null;
+  listen.checked = false;
+  listenNote.textContent = note;
+}
+async function startListening() {
+  const stop = listening = new AbortController();
+  const sound = new AudioContext({ sampleRate: RATE });
+  listenNote.textContent = "Starting…";
+  let note = "The sound has stopped.", silence;
+  const expectSound = () => { clearTimeout(silence); silence = setTimeout(() => stop.abort(), 5000); };
+  try {
+    expectSound();
+    const response = await fetch("/api/listen", { ...post({}), signal: stop.signal });
+    if (!response.ok) {
+      note = "The microphone does not answer.";
+      throw new Error(response.status);
+    }
+    const reader = response.body.getReader();
+    let rest = new Uint8Array(), end = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      expectSound();
+      if (listening === stop) listenNote.textContent = "";
+      const bytes = new Uint8Array(rest.length + value.length);
+      bytes.set(rest);
+      bytes.set(value, rest.length);
+      const count = bytes.length >> 1;
+      rest = bytes.slice(count * 2); // a sample can be split between two pieces
+      const now = sound.currentTime;
+      // After a gap start with a small reserve. Too far behind: skip to catch up.
+      if (end < now) end = now + .12;
+      if (!count || sound.state !== "running" || end - now > .4) continue;
+      const data = new DataView(bytes.buffer);
+      const buffer = sound.createBuffer(1, count, RATE);
+      const samples = buffer.getChannelData(0);
+      for (let i = 0; i < count; i++) samples[i] = data.getInt16(i * 2, true) / 32768;
+      const source = new AudioBufferSourceNode(sound, { buffer });
+      source.connect(sound.destination);
+      source.start(end);
+      end += count / RATE;
+    }
+  } catch {
+    // The note below says what happened.
+  }
+  clearTimeout(silence);
+  stop.abort();
+  sound.close();
+  if (listening === stop) stopListening(note);
+}
+listen.addEventListener("change", () => listen.checked ? startListening() : stopListening());
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopListening(); });
+addEventListener("pagehide", () => stopListening());
+
 // Sensors: read only while the Drive tab is visible.
 const distance = document.getElementById("distance");
 const ground = [...document.querySelectorAll("#ground td")];
@@ -273,6 +380,8 @@ async function sense() {
       // Old values must not look live, so they are cleared below.
     }
     distance.textContent = !s.distance ? "not available" : s.distance.cm === null ? "nothing in range" : `${s.distance.cm.toFixed(0)} cm`;
+    warnAt(s.distance?.cm ?? null);
+    distance.parentNode.classList.toggle("warn", warning !== null);
     ground.forEach((cell, i) => {
       const value = s.grayscale?.[i];
       const shade = shadeOf(value);
@@ -283,6 +392,7 @@ async function sense() {
     drawHistory(s.grayscale_history);
     await new Promise(resolve => setTimeout(resolve, 100));
   }
+  warning = null; // an old distance must not warn later
   sensing = false;
 }
 document.addEventListener("visibilitychange", sense);
