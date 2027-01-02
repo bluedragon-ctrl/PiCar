@@ -7,9 +7,10 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-from picar import diagnostics, hat, sensors
+from picar import diagnostics, gpio, hat, sensors
 from picar.camera import Camera
 from picar.car import Controller
+from picar.hatcar import HatCar
 from picar.mount import CameraMount
 from picar.server import make_server
 
@@ -57,6 +58,107 @@ class ControllerTest(unittest.TestCase):
         self.controller.close()
         self.controller.drive(50, 0)
         self.assertEqual(self.car.calls, ["stop"])
+
+
+    def test_failed_stop_is_repeated(self):
+        self.controller.drive(50, 0)
+        answers = [OSError, OSError, None]
+        with mock.patch.object(self.car, "stop", side_effect=answers) as stop:
+            with mock.patch("builtins.print"):
+                with self.assertRaises(OSError):
+                    self.controller.stop()
+                time.sleep(0.15)  # less than the timeout
+        self.assertEqual(stop.call_count, 3)
+        self.assertEqual(self.controller.status()["speed"], 0)
+
+    def test_close_repeats_a_failed_stop(self):
+        with mock.patch.object(self.car, "stop", side_effect=[OSError, None]) as stop:
+            with mock.patch("builtins.print"):
+                self.controller.close()
+        self.assertEqual(stop.call_count, 2)
+
+    def test_old_command_is_sent_again_after_a_failed_one(self):
+        self.controller.drive(30, 0)
+        with mock.patch.object(self.car, "drive", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.controller.drive(50, 0)
+        self.controller.drive(30, 0)
+        self.assertEqual(self.car.calls, [(30, 0), (30, 0)])
+
+
+class HatCarTest(unittest.TestCase):
+    LEFT, RIGHT, STEERING = 0x2D, 0x2C, 0x22  # registers of P13, P12, P2
+
+    def setUp(self):
+        self.sent = []  # everything in order: (register or GPIO pin, value)
+        for target, name, effect in (
+            (hat, "exchange", lambda d: self.sent.append((d[0], d[1] << 8 | d[2]))),
+            (gpio, "open_pin", lambda pin, flags: f"D{pin}"),
+            (gpio, "put", lambda pin, high: self.sent.append((pin, high))),
+        ):
+            patch = mock.patch.object(target, name, side_effect=effect)
+            setattr(self, name, patch.start())
+            self.addCleanup(patch.stop)
+
+    def test_start_turns_the_motors_off_and_moves_nothing(self):
+        HatCar()
+        self.assertEqual(self.sent, [(self.LEFT, 0), (self.RIGHT, 0)])
+
+    def test_starts_without_the_hat(self):
+        self.exchange.side_effect = OSError
+        with mock.patch("builtins.print"):
+            HatCar()
+
+    def test_forward_and_backward(self):
+        car = HatCar()
+        for speed, left, right in ((30, False, True), (-30, True, False)):
+            self.sent.clear()
+            car.drive(speed, 0)
+            # Off, timer, direction, and only then power: 65 % of 4095.
+            self.assertEqual(
+                self.sent[:8],
+                [(self.LEFT, 0), (self.RIGHT, 0), (0x43, 9), (0x47, 4095)]
+                + [("D23", left), ("D24", right)]
+                + [(self.LEFT, 2661), (self.RIGHT, 2661)],
+            )
+
+    def test_steering_while_driving_does_not_cut_the_power(self):
+        car = HatCar()
+        car.drive(30, 0)
+        self.sent.clear()
+        car.drive(30, 30)
+        self.assertEqual(self.sent[:2], [(self.LEFT, 2661), (self.RIGHT, 2661)])
+
+    def test_steering_limits(self):
+        car = HatCar()
+        for angle, pulse in ((-30, 238), (0, 307), (30, 375)):
+            car.drive(0, angle)
+            self.assertEqual(self.sent[-1], (self.STEERING, pulse))
+
+    def test_stop_cuts_power_first_and_then_centers(self):
+        car = HatCar()
+        car.drive(100, 30)
+        self.sent.clear()
+        car.stop()
+        self.assertEqual(self.sent[:2], [(self.LEFT, 0), (self.RIGHT, 0)])
+        self.assertEqual(self.sent[-1], (self.STEERING, 307))
+
+    def test_stop_reaches_the_second_motor_if_the_first_fails(self):
+        car = HatCar()
+        self.exchange.reset_mock()
+        self.exchange.side_effect = [OSError, None]
+        with self.assertRaises(OSError):
+            car.stop()
+        self.assertEqual(self.exchange.call_args.args[0], [self.RIGHT, 0, 0])
+
+    def test_steering_only_never_powers_the_motors(self):
+        car = HatCar(motors=False)
+        car.drive(100, 30)
+        car.drive(-100, -30)
+        car.stop()
+        self.open_pin.assert_not_called()
+        powers = {v for r, v in self.sent if r in (self.LEFT, self.RIGHT)}
+        self.assertEqual(powers, {0})
 
 
 class CameraMountTest(unittest.TestCase):
@@ -130,7 +232,7 @@ class DiagnosticsTest(unittest.TestCase):
 
 class SensorsTest(unittest.TestCase):
     def test_request_has_the_size_that_linux_expects(self):
-        self.assertEqual(sensors.REQUEST.size, 592)
+        self.assertEqual(gpio.REQUEST.size, 592)
         self.assertEqual(sensors.EVENT.size, 48)
 
     def test_distance(self):
@@ -287,6 +389,14 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, json.loads(body)["speed"]), (200, 40))
         self.assertEqual(self.request("/api/stop", b"{}")[0], 200)
         self.assertEqual(self.car.calls, [(40, 10), "stop"])
+
+    def test_drive_and_stop_without_the_hat(self):
+        with mock.patch.object(self.car, "drive", side_effect=OSError):
+            code, _ = self.request("/api/drive", b'{"speed": 40, "angle": 0}')
+            self.assertEqual(code, 503)
+        with mock.patch.object(self.car, "stop", side_effect=OSError):
+            with mock.patch("builtins.print"):
+                self.assertEqual(self.request("/api/stop", b"{}")[0], 503)
 
     def test_bad_requests_do_not_move_the_car(self):
         for body in (b"", b"nope", b"[]", b"{}", b'{"speed": NaN, "angle": 0}'):

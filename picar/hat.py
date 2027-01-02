@@ -9,6 +9,11 @@ import threading
 ADDRESS = 0x14
 I2C_SLAVE = 0x0703  # ioctl that selects the device address
 
+PULSE = 0x20  # register of P0, the other PWM pins follow
+# P0 to P3 share one timer: 72 MHz / 352 / 4095 gives the 50 Hz that servos need.
+SERVO_PRESCALER, SERVO_PERIOD = 0x40, 0x44  # registers
+SERVO_STEPS = 4095
+
 # A reading takes several messages, so nothing else may come in between.
 _lock = threading.Lock()
 
@@ -28,6 +33,21 @@ def exchange(data, read=0):
             return bytes(os.read(bus, 1)[0] for _ in range(read))
         finally:
             os.close(bus)
+
+
+def write(register, value):
+    exchange([register, value >> 8, value & 0xFF])
+
+
+def set_servo_timer():
+    write(SERVO_PRESCALER, 352 - 1)
+    write(SERVO_PERIOD, SERVO_STEPS)
+
+
+def turn_servo(channel, angle):
+    """Turn a servo on P0 to P3 to -90..90 degrees. Set the timer first."""
+    microseconds = 1500 + angle * 1000 / 90  # 500..2500
+    write(PULSE + channel, int(microseconds / 20000 * SERVO_STEPS))
 
 
 def read_analog(channel):

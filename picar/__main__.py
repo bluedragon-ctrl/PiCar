@@ -4,20 +4,34 @@ import sys
 
 from .camera import Camera
 from .car import Controller, SimulatedCar
+from .hatcar import HatCar
 from .mount import CameraMount
 from .server import make_server
+
+
+CARS = {
+    "simulated": SimulatedCar,
+    "steering": lambda: HatCar(motors=False),
+    "real": HatCar,
+}
 
 
 def main():
     parser = argparse.ArgumentParser(prog="picar")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--car",
+        choices=CARS,
+        default="simulated",
+        help="steering: real steering, the motors stay off. real: the car drives!",
+    )
     args = parser.parse_args()
 
     # systemd stops the service with SIGTERM: leave through `finally` below.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
-    controller = Controller(SimulatedCar())
+    controller = Controller(CARS[args.car]())
     camera = Camera()
     try:
         server = make_server(controller, camera, CameraMount(), args.host, args.port)
