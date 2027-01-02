@@ -5,6 +5,7 @@ import select
 import struct
 import threading
 import time
+from collections import deque
 
 from . import hat
 
@@ -92,6 +93,44 @@ def _try(reading):
         return None
 
 
+class GroundHistory:
+    """Grayscale readings in even steps, newest first. A failed reading is None.
+
+    Has its own thread, so that slow pings and slow Wi-Fi do not change the steps.
+    It runs only while someone asks: after `idle` seconds it stops and forgets.
+    """
+
+    def __init__(self, step=0.1, seconds=10, idle=5.0):
+        self.step = step
+        self.idle = idle
+        self._lock = threading.Lock()
+        self._rows = deque(maxlen=round(seconds / step))
+        self._asked = 0.0
+        self._thread = None
+
+    def read(self):
+        with self._lock:
+            self._asked = time.monotonic()
+            if self._thread is None:
+                self._rows.clear()
+                self._rows.appendleft(_try(_grayscale))
+                self._thread = threading.Thread(target=self._record, daemon=True)
+                self._thread.start()
+            return list(self._rows)
+
+    def _record(self):
+        due = time.monotonic()
+        while True:
+            due += self.step
+            time.sleep(max(0, due - time.monotonic()))
+            row = _try(_grayscale)
+            with self._lock:
+                if time.monotonic() - self._asked > self.idle:
+                    self._thread = None
+                    return
+                self._rows.appendleft(row)
+
+
 class Sensors:
     """Shares readings between all open pages. A sensor that fails gives None.
 
@@ -101,15 +140,15 @@ class Sensors:
     def __init__(self, max_age=0.1):
         self.max_age = max_age
         self._lock = threading.Lock()
-        self._values = None
-        self._time = 0.0
+        self._distance = None
+        self._time = None
+        self._ground = GroundHistory()
 
     def read(self):
         with self._lock:
-            if self._values is None or time.monotonic() - self._time > self.max_age:
-                self._values = {
-                    "distance": _try(_distance),
-                    "grayscale": _try(_grayscale),
-                }
+            if self._time is None or time.monotonic() - self._time > self.max_age:
+                self._distance = _try(_distance)
                 self._time = time.monotonic()
-            return self._values
+            distance = self._distance
+        rows = self._ground.read()
+        return {"distance": distance, "grayscale": rows[0], "grayscale_history": rows}

@@ -33,6 +33,9 @@
   td { text-align: right; font-variant-numeric: tabular-nums; }
   #sensors { margin: 1rem 0; }
   #sensors td { width: 22%; }
+  #ground td { height: 3rem; text-align: center; }
+  #sensors td:has(canvas) { padding: 0; }
+  #history { display: block; width: 100%; height: 100px; image-rendering: pixelated; }
   .warn td { color: light-dark(#b91c1c, #fca5a5); font-weight: bold; }
   .warn td::before { content: "⚠ "; }
 </style>
@@ -57,7 +60,8 @@
 <p id="look-error" role="alert" hidden>The camera servos do not answer. Is the HAT switched on?</p>
 <table id="sensors">
 <tr><th scope="row">Distance ahead</th><td id="distance" colspan="3">…</td></tr>
-<tr><th scope="row">Ground <small>(left, middle, right)</small></th><td>…</td><td>…</td><td>…</td></tr>
+<tr id="ground"><th scope="row">Ground <small>(left, middle, right)</small></th><td>…</td><td>…</td><td>…</td></tr>
+<tr><th scope="row">Last 10 s <small>(newest on top)</small></th><td colspan="3"><canvas id="history" width="3" height="100" role="img" aria-label="Ground readings of the last 10 seconds"></canvas></td></tr>
 </table>
 <div class="pad">
   <button data-key="ArrowUp" aria-label="Forward">▲</button>
@@ -195,13 +199,25 @@ watch();
 
 // Sensors: read only while the Drive tab is visible.
 const distance = document.getElementById("distance");
-const ground = [...document.querySelectorAll("#sensors tr:last-child td")];
+const ground = [...document.querySelectorAll("#ground td")];
+const WHITE = 2000; // reading that is shown as white, 0 is black
+const shadeOf = value => Math.min(255, Math.round(value / WHITE * 255));
+// One row of pixels for each 0.1 s. Failed and missing readings stay transparent.
+const history10s = document.getElementById("history").getContext("2d");
+function drawHistory(rows) {
+  const image = history10s.createImageData(3, 100);
+  rows.forEach((row, y) => row?.forEach((value, x) => {
+    const shade = shadeOf(value);
+    image.data.set([shade, shade, shade, 255], (y * 3 + x) * 4);
+  }));
+  history10s.putImageData(image, 0, 0);
+}
 let sensing = false;
 async function sense() {
   if (sensing) return;
   sensing = true;
   while (!panels.drive.hidden && !document.hidden) {
-    let s = { distance: null, grayscale: null };
+    let s = { distance: null, grayscale: null, grayscale_history: [] };
     try {
       const response = await fetch("/api/sensors", { signal: AbortSignal.timeout(2000) });
       if (response.ok) s = await response.json();
@@ -209,8 +225,15 @@ async function sense() {
       // Old values must not look live, so they are cleared below.
     }
     distance.textContent = !s.distance ? "not available" : s.distance.cm === null ? "nothing in range" : `${s.distance.cm.toFixed(0)} cm`;
-    ground.forEach((cell, i) => { cell.textContent = s.grayscale ? s.grayscale[i] : "–"; });
-    await new Promise(resolve => setTimeout(resolve, 250));
+    ground.forEach((cell, i) => {
+      const value = s.grayscale?.[i];
+      const shade = shadeOf(value);
+      cell.textContent = value ?? "–";
+      cell.style.background = value === undefined ? "" : `rgb(${shade}, ${shade}, ${shade})`;
+      cell.style.color = value === undefined ? "" : shade > 127 ? "#000" : "#fff";
+    });
+    drawHistory(s.grayscale_history);
+    await new Promise(resolve => setTimeout(resolve, 100));
   }
   sensing = false;
 }
