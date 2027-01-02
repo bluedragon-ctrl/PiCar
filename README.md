@@ -3,10 +3,10 @@
 Control application for the SunFounder PiCar-X on a Raspberry Pi. You drive from
 a web page on your phone or computer.
 
-**Current state:** the steering servo and the motors are tested with the wheels off
-the ground, but the car has not driven yet. Driving is simulated by default: commands
-are only written to the log. The camera, its pan and tilt servos, and the distance
-and grayscale sensors are real when the app runs on the Pi. The app needs just
+**Current state:** the app installed on the Pi drives the real car. It is tested with
+the wheels off the ground, but has not driven on the ground yet. Started by hand, the
+app only simulates driving and writes the commands to the log. The camera, its pan and
+tilt servos, and the distance and grayscale sensors are real on the Pi. The app needs just
 Python 3.9+, with no packages to install.
 
 ## Run it on any computer
@@ -46,8 +46,10 @@ ssh -t picar 'git clone https://github.com/bluedragon-ctrl/PiCar.git ~/PiCar && 
 Every update:
 
 ```bash
-ssh -t picar '~/PiCar/deploy/install.sh'
+ssh -t picar 'git -C ~/PiCar pull --ff-only && ~/PiCar/deploy/install.sh'
 ```
+
+The pull comes first because a running `install.sh` does not notice changes to itself.
 
 To switch to another branch, add its name after `install.sh`. The script installs
 a systemd service that starts at boot, and it fails unless the new version answers.
@@ -76,6 +78,9 @@ the camera. Do not open the port to the internet.
 | `picar/diagnostics.py` | Temperature, memory, power and battery for the Diagnostics tab |
 | `deploy/install.sh` | Install and update on the Pi |
 
+The arrows ↰ and ↱ on the page turn the wheels by 10° and leave them there, also
+after the car stops. The button ⌖ below them centers the wheels again.
+
 The car stops by itself if no command arrives for one second, for example when
 Wi-Fi drops. The camera servos hold their last position. They do not move when the
 app starts, only when someone uses the controls.
@@ -90,7 +95,7 @@ app starts, only when someone uses the controls.
 | `steering` | yes | always off |
 | `real` | yes | yes, **the car drives** |
 
-`deploy/install.sh` does not set it, so the installed app stays simulated.
+`deploy/install.sh` uses `real`, so the buttons on the installed page drive the car.
 
 After changes, test with the wheels off the ground: `steering` first, then `real` at
 the lowest speed. Set `STEERING_CENTER` in `picar/hatcar.py` if the wheels do not

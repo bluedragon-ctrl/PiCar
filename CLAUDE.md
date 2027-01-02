@@ -15,7 +15,8 @@ Read `README.md` first for running, testing and deploying.
 - The Pi is a Raspberry Pi 5, reached with `ssh picar` (an entry in the user's own
   `~/.ssh/config`). The user's computer runs Windows, so give PowerShell commands.
 - The app is installed on the Pi as the `picar` systemd service, on port 8000.
-  Deploy by merging to `main`, then `ssh -t picar '~/PiCar/deploy/install.sh'`.
+  Deploy by merging to `main`, then
+  `ssh -t picar 'git -C ~/PiCar pull --ff-only && ~/PiCar/deploy/install.sh'`.
 - The Pi runs on USB-C power. SunFounder's V4 FAQ allows the HAT battery at the
   same time (anti-backflow diode), and the speaker test ran that way without power
   warnings. Otherwise keep the HAT switched off.
@@ -32,7 +33,7 @@ Read `README.md` first for running, testing and deploying.
 | Ultrasonic sensor | Works: trigger on D2 (GPIO27), echo on D3 (GPIO22) |
 | Grayscale sensor | Gives steady values on A0 to A2; left/right order and black/white not checked |
 | Steering servo | Works: on P2, no calibration needed, tested to 30° each way |
-| Motors | Work: left P13 + D4, right P12 + D5, both directions, tested only off the ground for 1 s at the lowest speed. Do not drive until the user allows it |
+| Motors | Work: left P13 + D4, right P12 + D5, both directions, tested only off the ground. Full driving is allowed on the installed page, but ask before you move the car yourself |
 
 Kit: PiCar-X. The Pi is a 4 GB model with 64-bit Debian 13 (trixie).
 
@@ -65,8 +66,10 @@ robot_hat speaker disable
 Only one program can use the camera at a time. The app holds it while the Drive tab
 is open and for 5 seconds after, so close the page before running `rpicam-*` tools.
 
-## Camera servos
+## Motors and servos
 
+The installed service runs with `--car real`: `POST /api/drive` and `/api/steer` on
+port 8000 move the car. For tests, run a copy on another port without `--car`.
 `POST /api/look` on the Pi moves real servos, and so do the sliders and W A S D on
 the page: ask first. They need the HAT switched on. Tests use a fake `hat.exchange`.
 
@@ -80,5 +83,4 @@ directly (`picar/gpio.py`), so it needs no library.
 ## Next steps
 
 1. Emergency stop, speed limit and safe shutdown on the page; tests on GitHub.
-2. Once the user allows driving: set `--car real` in `deploy/install.sh` (see
-   "Steering and motors" in the README) and make the first drive on the ground.
+2. First drive on the ground.

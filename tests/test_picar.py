@@ -24,8 +24,11 @@ class FakeCar:
     def drive(self, speed, angle):
         self.calls.append((speed, angle))
 
-    def stop(self):
-        self.calls.append("stop")
+    def steer(self, angle):
+        self.calls.append(("steer", angle))
+
+    def stop(self, angle=0):
+        self.calls.append(("stop", angle) if angle else "stop")
 
 
 class ControllerTest(unittest.TestCase):
@@ -59,6 +62,27 @@ class ControllerTest(unittest.TestCase):
         self.controller.drive(50, 0)
         self.assertEqual(self.car.calls, ["stop"])
 
+
+    def test_kept_steering_returns_after_driving(self):
+        self.controller.steer(90)
+        self.controller.drive(50, -30)
+        self.controller.stop()
+        self.assertEqual(self.car.calls, [("steer", 30), (50, -30), ("stop", 30)])
+        self.assertEqual(self.controller.status()["angle"], 30)
+        self.controller.close()
+        self.assertEqual(self.car.calls[-1], "stop")
+
+    def test_steering_while_driving_waits_for_the_next_command(self):
+        self.controller.drive(50, 0)
+        self.controller.steer(10)
+        time.sleep(0.5)
+        self.assertEqual(self.car.calls, [(50, 0), ("stop", 10)])
+
+    def test_failed_steering_is_not_kept(self):
+        with mock.patch.object(self.car, "steer", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.controller.steer(10)
+        self.assertEqual(self.controller.status()["kept_angle"], 0)
 
     def test_failed_stop_is_repeated(self):
         self.controller.drive(50, 0)
@@ -142,6 +166,14 @@ class HatCarTest(unittest.TestCase):
         car.stop()
         self.assertEqual(self.sent[:2], [(self.LEFT, 0), (self.RIGHT, 0)])
         self.assertEqual(self.sent[-1], (self.STEERING, 307))
+
+    def test_keeps_the_steering_without_the_motors(self):
+        car = HatCar()
+        self.sent.clear()
+        car.steer(30)
+        self.assertEqual([r for r, _ in self.sent], [0x40, 0x44, self.STEERING])
+        car.stop(30)
+        self.assertEqual(self.sent[-1], (self.STEERING, 375))
 
     def test_stop_reaches_the_second_motor_if_the_first_fails(self):
         car = HatCar()
@@ -389,6 +421,16 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, json.loads(body)["speed"]), (200, 40))
         self.assertEqual(self.request("/api/stop", b"{}")[0], 200)
         self.assertEqual(self.car.calls, [(40, 10), "stop"])
+
+    def test_steer(self):
+        code, body = self.request("/api/steer", b'{"angle": 20}')
+        status = json.loads(body)
+        self.assertEqual((code, status["angle"], status["kept_angle"]), (200, 20, 20))
+        self.assertEqual(self.request("/api/steer", b"{}")[0], 400)
+        self.assertEqual(self.request("/api/steer", b'{"angle": 1}', "text/plain")[0], 415)
+        with mock.patch.object(self.car, "steer", side_effect=OSError):
+            self.assertEqual(self.request("/api/steer", b'{"angle": 1}')[0], 503)
+        self.assertEqual(self.car.calls, [("steer", 20)])
 
     def test_drive_and_stop_without_the_hat(self):
         with mock.patch.object(self.car, "drive", side_effect=OSError):
