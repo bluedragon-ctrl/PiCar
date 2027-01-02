@@ -61,6 +61,18 @@ ssh -t picar 'sudo journalctl -u picar -f'
 The page has no password, so anyone on your network can drive the car and watch
 the camera. Do not open the port to the internet.
 
+## Speech
+
+The Speech tab says a text in Czech or English. It works offline with Piper, which
+comes with SunFounder's `robot-hat` library. Download the two voices once (126 MB):
+
+```bash
+ssh picar 'mkdir -p ~/.piper_models && cd ~/.piper_models && python3 -m piper_tts.download_voices cs_CZ-jirka-medium en_US-ryan-medium'
+```
+
+To use other [Piper voices](https://huggingface.co/rhasspy/piper-voices), download
+them in the same way and change `VOICES` in `picar/speech.py`.
+
 ## Layout
 
 | Path | Purpose |
@@ -74,6 +86,7 @@ the camera. Do not open the port to the internet.
 | `picar/gpio.py` | Pins of the Raspberry Pi |
 | `picar/hat.py` | I2C messages to the Robot HAT |
 | `picar/diagnostics.py` | Temperature, memory, power and battery for the Diagnostics tab |
+| `picar/speech.py` | Speech in Czech and English through the HAT speaker |
 | `deploy/install.sh` | Install and update on the Pi |
 
 The car stops by itself if no command arrives for one second, for example when
