@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .diagnostics import Diagnostics
 from .sensors import Sensors
+from .speech import Busy
 
 PAGE = Path(__file__).with_name("index.html")
 MAX_BODY = 1024
@@ -14,7 +15,7 @@ NO_HAT = {"error": "no answer from the HAT"}
 BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError)
 
 
-def make_server(controller, camera, mount, host, port):
+def make_server(controller, camera, mount, speech, host, port):
     diagnostics = Diagnostics()
     sensors = Sensors()
 
@@ -64,15 +65,30 @@ def make_server(controller, camera, mount, host, port):
                     return self._send_json(400, {"error": message})
                 except OSError:
                     return self._send_json(503, NO_HAT)
+            elif self.path == "/api/say":
+                try:
+                    command = self._read_json()
+                    speech.say(command["text"], command["language"])
+                except BAD_INPUT:
+                    message = "expected a short text and language cs or en"
+                    return self._send_json(400, {"error": message})
+                except Busy:
+                    return self._send_json(409, {"error": "already speaking"})
+                except OSError as error:
+                    print(f"Speech: {error}")
+                    return self._send_json(503, {"error": "cannot speak"})
             else:
                 return self._send_json(404, {"error": "not found"})
             self._send_status()
 
-        def _read_numbers(self, *names):
+        def _read_json(self):
             length = int(self.headers.get("Content-Length", 0))
             if not 0 < length <= MAX_BODY:
                 raise ValueError("missing or oversized body")
-            command = json.loads(self.rfile.read(length))
+            return json.loads(self.rfile.read(length))
+
+        def _read_numbers(self, *names):
+            command = self._read_json()
             return [float(command[name]) for name in names]
 
         def _send_status(self):

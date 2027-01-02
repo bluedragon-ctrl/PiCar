@@ -7,6 +7,7 @@ from .car import Controller, SimulatedCar
 from .hatcar import HatCar
 from .mount import CameraMount
 from .server import make_server
+from .speech import Speech
 
 
 CARS = {
@@ -33,8 +34,9 @@ def main():
 
     controller = Controller(CARS[args.car]())
     camera = Camera()
+    speech = Speech()
     try:
-        server = make_server(controller, camera, CameraMount(), args.host, args.port)
+        server = make_server(controller, camera, CameraMount(), speech, args.host, args.port)
         print(f"PiCar ({controller.car.name}) on http://{args.host}:{args.port}")
         server.serve_forever()
     except KeyboardInterrupt:
@@ -42,6 +44,7 @@ def main():
     finally:
         controller.close()
         camera.close()
+        speech.close()
 
 
 if __name__ == "__main__":

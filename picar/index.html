@@ -36,6 +36,8 @@
   #ground td { height: 3rem; text-align: center; }
   #sensors td:has(canvas) { padding: 0; }
   #history { display: block; width: 100%; height: 100px; image-rendering: pixelated; }
+  #say { display: grid; gap: 1rem; margin: 1.5rem 0; text-align: left; }
+  #say :is(input, select, button) { box-sizing: border-box; width: 100%; padding: .6rem; font: inherit; }
   .warn td { color: light-dark(#b91c1c, #fca5a5); font-weight: bold; }
   .warn td::before { content: "⚠ "; }
 </style>
@@ -46,6 +48,7 @@
 <div role="tablist">
   <button role="tab" id="tab-drive" aria-controls="drive" aria-selected="true">Drive</button>
   <button role="tab" id="tab-diagnostics" aria-controls="diagnostics" aria-selected="false">Diagnostics</button>
+  <button role="tab" id="tab-speech" aria-controls="speech" aria-selected="false">Speech</button>
 </div>
 <div role="tabpanel" id="drive" aria-labelledby="tab-drive">
 <div class="look">
@@ -78,9 +81,19 @@
 <table><tbody id="readings"></tbody></table>
 <p id="updated">Loading…</p>
 </div>
+<div role="tabpanel" id="speech" aria-labelledby="tab-speech" hidden>
+<form id="say">
+  <label>Language
+    <select id="language"><option value="cs">Čeština</option><option value="en">English</option></select>
+  </label>
+  <label>Text <input id="text" type="text" maxlength="300" required autocomplete="off"></label>
+  <button id="say-button">Say it</button>
+</form>
+<p id="say-note" role="status"></p>
+</div>
 <script>
 const held = new Set();
-const panels = { drive: document.getElementById("drive"), diagnostics: document.getElementById("diagnostics") };
+const panels = { drive: document.getElementById("drive"), diagnostics: document.getElementById("diagnostics"), speech: document.getElementById("speech") };
 const buttons = Object.fromEntries([...document.querySelectorAll("[data-key]")].map(b => [b.dataset.key, b]));
 const speed = document.getElementById("speed");
 const statusLine = document.getElementById("status");
@@ -299,6 +312,24 @@ async function diagnose() {
   clearTimeout(timer);
   timer = setTimeout(diagnose, 2000);
 }
+// The answer arrives when the car has finished speaking.
+const sayButton = document.getElementById("say-button");
+const sayNote = document.getElementById("say-note");
+const SAY_ERRORS = { 409: "The car is already speaking.", 503: "The car cannot speak. Is the voice installed?" };
+document.getElementById("say").addEventListener("submit", async e => {
+  e.preventDefault();
+  sayButton.disabled = true;
+  sayNote.textContent = "Speaking…";
+  try {
+    const text = document.getElementById("text").value, language = document.getElementById("language").value;
+    const response = await fetch("/api/say", post({ text, language }));
+    sayNote.textContent = response.ok ? "" : SAY_ERRORS[response.status] ?? "The car did not accept the text.";
+  } catch {
+    sayNote.textContent = "No connection";
+  }
+  sayButton.disabled = false;
+});
+
 for (const name of Object.keys(panels))
   document.getElementById(`tab-${name}`).addEventListener("click", () => {
     releaseAll();
