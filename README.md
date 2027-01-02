@@ -6,7 +6,7 @@ a web page on your phone or computer.
 **Current state:** the app installed on the Pi drives the real car. It is tested with
 the wheels off the ground, but has not driven on the ground yet. Started by hand, the
 app only simulates driving and writes the commands to the log. The camera, its pan and
-tilt servos, and the distance and grayscale sensors are real on the Pi. The app needs just
+tilt servos, the microphone, and the distance and grayscale sensors are real on the Pi. The app needs just
 Python 3.9+, with no packages to install.
 
 ## Run it on any computer
@@ -60,8 +60,8 @@ Follow the log:
 ssh -t picar 'sudo journalctl -u picar -f'
 ```
 
-The page has no password, so anyone on your network can drive the car and watch
-the camera. Do not open the port to the internet.
+The page has no password, so anyone on your network can drive the car, watch the
+camera and listen to the microphone. Do not open the port to the internet.
 
 ## Speech
 
@@ -74,6 +74,16 @@ ssh picar 'mkdir -p ~/.piper_models && cd ~/.piper_models && python3 -m piper_tt
 
 To use other [Piper voices](https://huggingface.co/rhasspy/piper-voices), download
 them in the same way and change `VOICES` in `picar/speech.py`.
+
+## Distance beep and microphone
+
+While you drive forward, your phone or computer beeps if something is 25 cm ahead or
+closer: slowly at first, faster from 18 cm, and without pauses from 10 cm. Change the
+steps in `WARNINGS` in `picar/index.html`. It only warns: **the car does not stop by
+itself**. The sensor can miss soft or slanted things, and it does not look back.
+
+"Listen to the microphone" plays the sound around the car. It switches off when you
+leave the page. Every open page shows "Microphone on" while anyone listens.
 
 ## Layout
 
@@ -89,6 +99,7 @@ them in the same way and change `VOICES` in `picar/speech.py`.
 | `picar/hat.py` | I2C messages to the Robot HAT |
 | `picar/diagnostics.py` | Temperature, memory, power and battery for the Diagnostics tab |
 | `picar/speech.py` | Speech in Czech and English through the HAT speaker |
+| `picar/microphone.py` | Live sound from `arecord`, which runs only while someone listens |
 | `deploy/install.sh` | Install and update on the Pi |
 
 The arrows ↰ and ↱ on the page turn the wheels by 10° and leave them there, also

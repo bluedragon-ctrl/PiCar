@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -15,7 +16,7 @@ NO_HAT = {"error": "no answer from the HAT"}
 BAD_INPUT = (ValueError, KeyError, TypeError, OverflowError)
 
 
-def make_server(controller, camera, mount, speech, host, port):
+def make_server(controller, camera, mount, speech, microphone, host, port):
     diagnostics = Diagnostics()
     sensors = Sensors()
 
@@ -84,9 +85,34 @@ def make_server(controller, camera, mount, speech, host, port):
                 except OSError as error:
                     print(f"Speech: {error}")
                     return self._send_json(503, {"error": "cannot speak"})
+            elif self.path == "/api/listen":
+                return self._send_sound()
             else:
                 return self._send_json(404, {"error": "not found"})
             self._send_status()
+
+        def _send_sound(self):
+            """Raw sound without an end: 16 bits, little-endian, one channel."""
+            # A small buffer, so that slow Wi-Fi skips sound instead of delaying it.
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+            started = False
+
+            def send(sound):
+                nonlocal started
+                if not started:
+                    started = True
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                self.wfile.write(sound)
+
+            try:
+                microphone.listen(send)
+            except OSError as error:  # also when the listener leaves
+                if not started:
+                    print(f"Microphone: {error}")
+                    self._send_json(503, {"error": "no sound from the microphone"})
 
         def _read_json(self):
             length = int(self.headers.get("Content-Length", 0))
@@ -100,7 +126,12 @@ def make_server(controller, camera, mount, speech, host, port):
 
         def _send_status(self):
             commit = os.environ.get("PICAR_COMMIT", "dev")
-            status = {**controller.status(), **mount.status(), "commit": commit}
+            status = {
+                **controller.status(),
+                **mount.status(),
+                "microphone": microphone.on,
+                "commit": commit,
+            }
             self._send_json(200, status)
 
         def _send_json(self, code, data):
